@@ -1,0 +1,8 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Verify Zero GRID Data Leak" type="PythonConfigurationType" factoryName="Python">
+    <module name="cloud9-jetbrains" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+    <option name="SCRIPT_NAME" value="$PROJECT_DIR$/scripts/verify_no_data_leak.py" />
+    <method v="2" />
+  </configuration>
+</component>

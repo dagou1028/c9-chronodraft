@@ -1,0 +1,15 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Build LoL Aggregates (GRID ETL)" type="PythonConfigurationType" factoryName="Python">
+    <module name="cloud9-jetbrains" />
+    <option name="ENV_FILES" value="" />
+    <option name="INTERPRETER_OPTIONS" value="" />
+    <option name="PARENT_ENVS" value="true" />
+    <envs>
+      <env name="STL_DATA_DIR" value="$PROJECT_DIR$/../stl-hackathon-2026-grid-starter" />
+    </envs>
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+    <option name="SCRIPT_NAME" value="$PROJECT_DIR$/scripts/build_aggregates.py" />
+    <option name="PARAMETERS" value="--output web/public/data" />
+    <method v="2" />
+  </configuration>
+</component>

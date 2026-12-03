@@ -1,0 +1,36 @@
+# Sky's The Limit 2026 hackathon GRID data: proprietary licensed, MUST NEVER BE COMMITTED
+stl-hackathon-2026-grid-starter/
+*.zst
+*.jsonl
+*.parquet
+*.sqlite
+*.sqlite3
+*.duckdb
+data_raw/
+data_cache/
+meta/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Node / Web
+node_modules/
+web/dist/
+web/.vite/
+*.local
+
+# IDE (keep shared run configurations/codeStyle if desired, ignore personal workspace)
+.idea/workspace.xml
+.idea/usage.statistics.xml
+.idea/shelf/
+.idea/tasks.xml
+.idea/datasources.local.xml
+.DS_Store
+Thumbs.db
