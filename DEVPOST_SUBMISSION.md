@@ -11,7 +11,7 @@
 - **Live Interactive Demo (GitHub Pages):** `https://dagou1028.github.io/c9-chronodraft/`
 - **Public GitHub Repository (MIT):** `https://github.com/dagou1028/c9-chronodraft`
 - **Demo Video (YouTube):** *(paste your uploaded link of `c9-chronodraft-demo.mp4`)*
-- **Bonus Workflow Story:** `https://github.com/dagou1028/c9-chronodraft/blob/main/AI_WORKFLOW_STORY.md` *(plus optional Dev.to / LinkedIn link)*
+- **Bonus Workflow Story:** `https://github.com/dagou1028/c9-chronodraft/blob/main/AI_WORKFLOW_STORY.md` *(plus publish-ready Dev.to case study: `https://github.com/dagou1028/c9-chronodraft/blob/main/DEVTO_WORKFLOW_ARTICLE.md`)*
 
 ---
 

@@ -24,7 +24,7 @@ Rather than treating AI as a blind autocomplete box, we paired **PyCharm 2026.1.
   - In parallel, the 20-step LCS/LCK Draft Engine, Exact Bipartite Flex Role Matcher (`5!`), True 2-Ply Adversarial Lookahead, Continuous Convex Series Regret, and Calibrated Win-Probability Estimator were verified via **8/8 passing `Vitest` unit tests** (`web/src/engine/fearlessEngine.test.ts`).
 
 ## 3. Workflow Evidence Checklist (Capture in PyCharm Before Final Submission)
-- [ ] **Screenshot 1**: PyCharm 2026.1.1 showing `.idea/runConfigurations/` executing `Pytest ETL & Analytics Suite` (5/5 green) alongside `Verify Zero GRID Data Leak` (`[PASS]`).
+- [ ] **Screenshot 1**: PyCharm 2026.1.1 showing `.idea/runConfigurations/` executing `Pytest ETL & Analytics Suite` (6/6 green) alongside `Verify Zero GRID Data Leak` (`[PASS]`).
 - [ ] **Screenshot 2**: Junie / JetBrains Air session in PyCharm reading `.junie/guidelines.md` and refactoring or adding an edge-case test (e.g., Hard Fearless Bo3 vs Bo5 regret sensitivity or a new early-macro metric).
 - [ ] **Screenshot 3**: Live `C9 ChronoDraft` War Room side-by-side with PyCharm terminal showing `28.0s` 16-core ETL completion -> instant browser War Room update.
 - [ ] **Optional Cross-Post**: Publish this story with the 3 screenshots on **Dev.to** or **LinkedIn** and link it directly in the Devpost Bonus Category field!
