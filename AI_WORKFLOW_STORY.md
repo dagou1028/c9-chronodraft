@@ -11,7 +11,7 @@ Building a coach-grade Hard Fearless Draft platform on **745 compressed GRID `.j
 4. **Strict License Redline**: Accidentally staging a single `.zst`, `meta/*.csv`, or `.duckdb` file into Git constitutes prohibited data redistribution.
 
 ## 2. How JetBrains Tooling + Contract-First AI Agents Solved It
-Rather than treating AI as a blind autocomplete box, we paired **PyCharm 2026.1.1** with explicit repo-level agent contracts (`.junie/guidelines.md` & `AGENTS.md`) modeled directly after Cloud9's own `stl-hackathon-2026-grid-starter/AGENTS.md`, combining AI coding agents for rapid implementation with PyCharm Run Configurations and Junie verification loops:
+Rather than treating AI as a blind autocomplete box, we paired **PyCharm 2026.1.1** with explicit repo-level agent contracts (`.junie/guidelines.md` & `AGENTS.md`) modeled directly after Cloud9's own `stl-hackathon-2026-grid-starter/AGENTS.md`, combining AI coding agents for rapid implementation with PyCharm Run Configurations and automated `pytest`/`Vitest` verification loops (keeping the repository natively Junie-ready):
 
 - **Step 1 — Contract-First Agent Guardrails (`.junie/guidelines.md`)**: Before writing parser logic, we encoded every GRID invariant (streaming `zstandard.open`, `!` rollbacks, `valid: false` rejection, zero raw file commits) into `.junie/guidelines.md` and wired `scripts/verify_no_data_leak.py` + `Pytest_Suite` into `.idea/runConfigurations/` for 1-click PyCharm execution.
 - **Step 2 — Telemetry-Driven Role Classification (Zero Hardcoding)**: After inspecting real Cloud9 Kia feeds, we derived a deterministic 3-stage role classifier locked into unit tests:
@@ -25,8 +25,11 @@ Rather than treating AI as a blind autocomplete box, we paired **PyCharm 2026.1.
     - **Pro Coach Pick Alignment (`3,080` Future Pro Picks)**: **`46.8%` Top-5 Recall** vs `35.0%` Meta-Only baseline (**`+11.8 pp`**), **MRR `0.294`** (`+40.0%`), and **`50.1%` Top-5 Recall on Game 3+ Hard Fearless picks** (`900` picks).
   - In parallel, the 20-step Draft Engine, Exact `5!` Bipartite Flex Matcher, True 2-Ply Adversarial Lookahead, Softmax Counterfactual Ban `ΔWP`, Snake Double-Pick Combo Lookahead, and Score-Aware Markov Series Regret (`1-1` `1.50g` vs `2-0` `0.75g`) were verified via **10/10 passing `Vitest` unit tests** (`web/src/engine/fearlessEngine.test.ts` — **`17/17` total tests**).
 
-## 3. Workflow Evidence Checklist (Capture in PyCharm Before Final Submission)
-- [x] **Screenshot 1** — PyCharm 2026.1.1 run configurations for [Pytest ETL & Analytics Suite (7/7)](docs/screenshots/01_pycharm_run_configs_green.png) and [Verify Zero GRID Data Leak (PASS)](docs/screenshots/01_pycharm_grid_leak_gate.png).
-- [ ] **Screenshot 2**: Junie verification session in PyCharm reading `.junie/guidelines.md` and auditing project invariants/tests (e.g., `LECTest1` starter-filter guard or Bo5 Markov score regret).
-- [x] **Screenshot 3** — [Side-by-side screenshots](docs/screenshots/03_pycharm_and_live_warroom.png) of the passing verification log open in PyCharm and the live C9 ChronoDraft War Room in Chrome with Stage Mode on.
-- [ ] **Optional Cross-Post**: Publish `DEVTO_WORKFLOW_ARTICLE.md` with the screenshots on **Dev.to** or **LinkedIn** and link it directly in the Devpost Bonus Category field!
+## 3. Verified PyCharm 2026.1.1 Workflow Evidence
+1. **PyCharm Run Configuration — `Pytest ETL & Analytics Suite` (`7/7` green):**
+   ![PyCharm Pytest ETL and Analytics Suite with seven passing tests](docs/screenshots/01_pycharm_run_configs_green.png)
+2. **PyCharm Run Configuration — `Verify Zero GRID Data Leak` (`[PASS]`):**
+   ![PyCharm Verify Zero GRID Data Leak run configuration with a passing result](docs/screenshots/01_pycharm_grid_leak_gate.png)
+3. **End-to-End Verification Log (`17/17` tests + zero leaks) in PyCharm Side-by-Side with Live `Stage Mode` War Room:**
+   ![Side-by-side screenshots of the passing verification log open in PyCharm and the live ChronoDraft War Room in Chrome with Stage Mode on](docs/screenshots/03_pycharm_and_live_warroom.png)
+4. **Full Technical Case Study:** See [DEVTO_WORKFLOW_ARTICLE.md](DEVTO_WORKFLOW_ARTICLE.md) for the complete Before/After GRID engineering breakdown, 4-stage causal ablation table, and 3,080-pick Pro Alignment backtest.

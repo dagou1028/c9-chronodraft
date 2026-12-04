@@ -1,11 +1,11 @@
 ---
-title: "How Contract-First AI Guardrails in PyCharm & Junie Turned 745 Messy GRID Esports Feeds into a 0.688-AUC Hard Fearless Draft Engine"
-published: false
+title: "How Contract-First AI Guardrails in PyCharm 2026.1.1 Turned 745 Messy GRID Esports Feeds into a 0.688-AUC Hard Fearless Draft Engine"
+published: true
 description: "A deep technical case study on pairing PyCharm 2026.1.1 and .junie/guidelines.md with Causal Elo + L2 calibration, 50.1% G3+ Pro Pick alignment, 5! bipartite matching, and zero-leak Git gates for Cloud9 x JetBrains Hackathon 2026."
 tags: jetbrains, pycharm, ai, machinelearning
 ---
 
-# How Contract-First AI Guardrails in PyCharm & Junie Turned 745 Messy GRID Esports Feeds into a 0.688-AUC Hard Fearless Draft Engine
+# How Contract-First AI Guardrails in PyCharm 2026.1.1 Turned 745 Messy GRID Esports Feeds into a 0.688-AUC Hard Fearless Draft Engine
 
 > **Project:** [C9 ChronoDraft](https://github.com/dagou1028/c9-chronodraft) · **Live Demo:** [dagou1028.github.io/c9-chronodraft](https://dagou1028.github.io/c9-chronodraft/)  
 > **Event:** Cloud9 × JetBrains: Sky's The Limit Hackathon 2026 (Category 2 + *Best AI-Powered Workflow Story*)
@@ -14,7 +14,7 @@ When League of Legends adopted **Hard Fearless Draft** in Best-of-3 and Best-of-
 
 To build **C9 ChronoDraft**, I had to process **745 compressed GRID `.jsonl.zst` esports series** across LCS, LCK, LEC, and LTA (`2025–2026`), train a calibrated win-probability model with zero future leakage, and ship a `<8ms` client-side 2-Ply Minimax War Room on GitHub Pages—all while obeying a strict license redline forbidding raw GRID files from ever entering Git.
 
-Treating an AI coding assistant as a blind autocomplete box on raw esports telemetry fails fast. Here is the exact **contract-first workflow—combining shared `.junie/guidelines.md` agent rules with PyCharm 2026.1.1 Run Configurations and Junie verification**—and the **Before vs. After** quantitative evidence that prevented silent data corruption at every layer.
+Treating an AI coding assistant as a blind autocomplete box on raw esports telemetry fails fast. Here is the exact **contract-first workflow—combining shared `.junie/guidelines.md` + `AGENTS.md` rules with PyCharm 2026.1.1 Run Configurations and automated CI verification**—and the **Before vs. After** quantitative evidence that prevented silent data corruption at every layer.
 
 ---
 
@@ -26,7 +26,7 @@ Before writing a single line of ETL or React UI, I codified the non-negotiable d
 - `Pytest_Suite.xml` — synthetic GRID edge-case & compliance unit tests (`tests/test_etl_and_compliance.py`)
 - `Verify_No_Data_Leak.xml` — pre-commit Git guardrail scanning tracked, staged, *and* untracked files (`scripts/verify_no_data_leak.py`)
 
-By encoding explicit GRID stream invariants up front—for both AI coding agents during implementation and **Junie / PyCharm 2026.1.1** during IDE verification—every generated and reviewed function respected GRID's stream semantics from the start:
+By encoding explicit GRID stream invariants up front—for AI coding agents during implementation and inside **PyCharm 2026.1.1** during IDE verification (keeping the repository natively Junie-ready via `.junie/guidelines.md`)—every generated and reviewed function respected GRID's stream semantics from the start:
 
 ```markdown
 # Excerpt from .junie/guidelines.md
@@ -93,8 +93,6 @@ To verify **recommendation fidelity** (not just outcome prediction), we also ran
 | **Game 3+ Hard Fearless Top-5 (`900` picks)** | 36.9% | **50.1%** | **+13.2 pp** |
 
 The fitted weights (`eloDiff: 0.3194`, `earlyMacro: 0.0552`, `champStrength: 0.0147`, `sidePrior: 0.0122`, `mastery: 0.0071`, `counter: 0.0006`, `synergy: 0.0005`) ship inside `web/public/data/meta_summary.json` (~1.4 KB) and power the live War Room's **Calibrated Win Probability Meter** and per-card `+X.X% WP` shift pills.
-
-<!-- Junie session screenshot pending. -->
 
 ---
 

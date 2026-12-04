@@ -40,4 +40,4 @@ Hard Fearless Draft permanently locks out all 10 played champions after every ga
 2. **Small-Sample Pro Illusion, Greedy Flex Traps & Train–Serve Skew:** Raw `1-0` pocket picks distorted win rates, greedy role assignment broke when a Flex pick preceded a single-role pick, and un-decayed team win rates missed split momentum. Empirical Bayes shrinkage, exact `5!` maximum-weight bipartite matching, and causal online Elo + exponentially decayed 14m macro aligned 1-to-1 between training and browser inference boosted OOS accuracy to **`66.2%` (`0.688` AUC)**.
 
 ## Built With
-`Python 3.13`, `PyCharm 2026.1.1`, `Junie`, `React 19`, `TypeScript`, `Vite`, `Vitest`, `pytest`, `zstandard`, `GitHub Actions`, `GitHub Pages`, `GRID Esports Data`
+`Python 3.13`, `PyCharm 2026.1.1`, `React 19`, `TypeScript`, `Vite`, `Vitest`, `pytest`, `zstandard`, `GitHub Actions`, `GitHub Pages`, `GRID Esports Data`
