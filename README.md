@@ -48,7 +48,7 @@ match/
     ├── tests/                         # pytest unit test suite (runs standalone without raw data)
     ├── web/                           # Static React 19 + TypeScript + Vite + Vitest War Room
     ├── .idea/runConfigurations/       # Ready-to-run PyCharm 2026.1.1 configurations
-    ├── .junie/guidelines.md           # Junie / JetBrains Air engineering & data compliance rules
+    ├── .junie/guidelines.md           # Junie engineering & GRID data compliance rules
     └── AI_WORKFLOW_STORY.md           # Bonus category write-up
 ```
 
@@ -91,7 +91,7 @@ cd web && npm test && npm run build
 
 ## Built With JetBrains
 - **PyCharm 2026.1.1**: Multi-core Python 3.13 GRID streaming ETL, `.idea/runConfigurations/`, and `pytest` verification.
-- **JetBrains Air & Junie**: Guided via `.junie/guidelines.md` and `AGENTS.md` to enforce GRID parsing invariants (`series-!started-game` rollbacks, multi-session resets, `valid:false` filtering) and zero-data-leak compliance. See [AI_WORKFLOW_STORY.md](AI_WORKFLOW_STORY.md).
+- **Junie Guidelines & Agent Contracts**: Guided via `.junie/guidelines.md` and `AGENTS.md` to enforce GRID parsing invariants (`series-!started-game` rollbacks, multi-session resets, `valid:false` filtering) and zero-data-leak compliance. See [AI_WORKFLOW_STORY.md](AI_WORKFLOW_STORY.md).
 
 ## License
 MIT License — see [LICENSE](LICENSE). Match telemetry aggregates derived during the hackathon from GRID official esports feeds. Not endorsed by Riot Games.

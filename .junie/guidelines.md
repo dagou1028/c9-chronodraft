@@ -1,6 +1,6 @@
-# Junie & JetBrains Air Project Guidelines — C9 ChronoDraft
+# Junie Project Guidelines — C9 ChronoDraft
 
-This repository is developed in **PyCharm 2026.1.1** (with **JetBrains Air** and **Junie**) for the **Cloud9 x JetBrains: Sky's The Limit Hackathon 2026** (Category 2: League of Legends Macro Scouting & Draft Management System).
+This repository is developed and verified in **PyCharm 2026.1.1** (with **Junie** guidelines and Run Configurations) for the **Cloud9 x JetBrains: Sky's The Limit Hackathon 2026** (Category 2: League of Legends Macro Scouting & Draft Management System).
 
 ## Mandatory Data Compliance Rules
 1. **NEVER commit proprietary GRID data**: never stage or commit `stl-hackathon-2026-grid-starter/`, `*.zst`, `*.jsonl`, `meta/*.csv`, `*.sqlite`, `*.parquet`, or `*.duckdb`.

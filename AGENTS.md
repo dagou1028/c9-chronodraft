@@ -1,6 +1,6 @@
 # AGENTS.md — C9 ChronoDraft
 
-Project-level instructions for coding agents operating in **JetBrains Air**, **Junie**, or local IDE sessions.
+Project-level instructions for coding agents operating in **PyCharm 2026.1.1**, **Junie**, or local IDE sessions.
 
 ## Architecture
 - `etl/` — Python 3.13 multi-core streaming ETL over GRID LoL `.jsonl.zst` feeds (`STL_DATA_DIR`).

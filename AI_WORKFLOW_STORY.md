@@ -1,4 +1,4 @@
-# Best AI-Powered Workflow Story — Building C9 ChronoDraft with PyCharm 2026.1.1, JetBrains Air & Junie
+# Best AI-Powered Workflow Story — Building C9 ChronoDraft with PyCharm 2026.1.1 & Junie Guidelines
 
 > **Submission Artifact for the $1,000 Bonus Prize: Best AI-Powered Workflow Story**  
 > **Main Project:** C9 ChronoDraft (Category 2 — LoL Macro Scouting & Hard Fearless Draft Management System)
@@ -27,6 +27,6 @@ Rather than treating AI as a blind autocomplete box, we paired **PyCharm 2026.1.
 
 ## 3. Workflow Evidence Checklist (Capture in PyCharm Before Final Submission)
 - [x] **Screenshot 1** — PyCharm 2026.1.1 run configurations for [Pytest ETL & Analytics Suite (7/7)](docs/screenshots/01_pycharm_run_configs_green.png) and [Verify Zero GRID Data Leak (PASS)](docs/screenshots/01_pycharm_grid_leak_gate.png).
-- [ ] **Screenshot 2**: Junie / JetBrains Air verification session in PyCharm reading `.junie/guidelines.md` and auditing project invariants/tests (e.g., `LECTest1` starter-filter guard or Bo5 Markov score regret).
+- [ ] **Screenshot 2**: Junie verification session in PyCharm reading `.junie/guidelines.md` and auditing project invariants/tests (e.g., `LECTest1` starter-filter guard or Bo5 Markov score regret).
 - [x] **Screenshot 3** — [Side-by-side screenshots](docs/screenshots/03_pycharm_and_live_warroom.png) of the passing verification log open in PyCharm and the live C9 ChronoDraft War Room in Chrome with Stage Mode on.
 - [ ] **Optional Cross-Post**: Publish `DEVTO_WORKFLOW_ARTICLE.md` with the screenshots on **Dev.to** or **LinkedIn** and link it directly in the Devpost Bonus Category field!

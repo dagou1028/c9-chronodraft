@@ -1046,7 +1046,7 @@ export const App: React.FC = () => {
       </main>
 
       <footer className="app-footer mono">
-        <span>C9 ChronoDraft · Built with PyCharm 2026.1.1, JetBrains Air &amp; Junie · MIT License</span>
+        <span>C9 ChronoDraft · Built with PyCharm 2026.1.1 &amp; .junie/guidelines.md · MIT License</span>
         <span>Zero Raw GRID Files Bundled · Aggregate Telemetry Only · Not Endorsed by Riot Games</span>
       </footer>
     </div>

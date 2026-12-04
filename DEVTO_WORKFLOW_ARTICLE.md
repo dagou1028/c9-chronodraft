@@ -1,7 +1,7 @@
 ---
 title: "How Contract-First AI Guardrails in PyCharm & Junie Turned 745 Messy GRID Esports Feeds into a 0.688-AUC Hard Fearless Draft Engine"
 published: false
-description: "A deep technical case study on pairing PyCharm 2026.1.1, JetBrains Air, and Junie with .junie/guidelines.md, Causal Elo + L2 calibration, 50.1% G3+ Pro Pick alignment, 5! bipartite matching, and zero-leak Git gates for Cloud9 x JetBrains Hackathon 2026."
+description: "A deep technical case study on pairing PyCharm 2026.1.1 and .junie/guidelines.md with Causal Elo + L2 calibration, 50.1% G3+ Pro Pick alignment, 5! bipartite matching, and zero-leak Git gates for Cloud9 x JetBrains Hackathon 2026."
 tags: jetbrains, pycharm, ai, machinelearning
 ---
 
@@ -131,4 +131,4 @@ Even if a developer accidentally drops a `.zst`, `.jsonl`, `meta/*.csv`, `.sqlit
 - **Interactive War Room (Zero Installs, Zero API Keys):** [https://dagou1028.github.io/c9-chronodraft/](https://dagou1028.github.io/c9-chronodraft/)
 - **MIT Open-Source Repository:** [https://github.com/dagou1028/c9-chronodraft](https://github.com/dagou1028/c9-chronodraft)
 
-*Built with PyCharm 2026.1.1, JetBrains Air, Junie, Python 3.13, React 19, TypeScript, Vite, pytest, and Vitest for the Cloud9 × JetBrains: Sky's The Limit Hackathon 2026.*
+*Built with PyCharm 2026.1.1, `.junie/guidelines.md`, Python 3.13, React 19, TypeScript, Vite, pytest, and Vitest for the Cloud9 × JetBrains: Sky's The Limit Hackathon 2026.*
