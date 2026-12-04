@@ -13,11 +13,19 @@
    - Computes real-time **Pool Cliff Alerts** (`SAFE` / `WARNING ≤2` / `CRITICAL ≤1`) per role across both rosters so coaches spot champion-pool depletion before Game 3–5 arrives.
    - Includes a 1-click **Sim G1–G2 Burn** button for instant deep-series evaluation.
 
-2. **True 2-Ply Adversarial Fearless Regret Engine + Calibrated Win Probability (<8ms Client-Side, Zero Paid APIs)**
+2. **True 2-Ply Adversarial Fearless Regret Engine + Calibrated Causal Elo Win Probability (<8ms Client-Side, Zero Paid APIs)**
    - **Exact Maximum-Weight Bipartite Role Assignment (`5! = 120` permutations, `<0.05ms`)** solves multi-role Flex picks globally so early flexes (`Aurora TOP/MID`, `Wukong JUNGLE/TOP`) retain lane disguise and never trap later single-role picks.
-   - **Chronological Out-of-Sample Calibrated Win-Probability Model** (L2-regularized Logistic Regression trained strictly causally on 1,229 earlier GRID games and evaluated on **308 strictly future holdout pro games**: **`63.0%` Accuracy**, **`0.666` ROC-AUC**, **Brier Score `0.2262`** vs `0.2485` baseline — `-9.0%` Brier error reduction).
-   - **True Ply-2 Opponent Best-Response Lookahead** simulates the enemy's optimal counter-reply for every shortlisted Ban/Pick (attenuating counter exposure for disguised Flex picks and rewarding Phase 2 bans that collapse enemy best-response EV), paired with **Continuous Convex Hard Fearless Series Regret** (`Bo3` vs `Bo5` horizon discounting).
-   - Every recommendation card shows `+X.X% WP` shift, `↳ 2-Ply Reply` preview, plain-English tactical badges, and an interactive `i` 7-factor numerical inspector.
+   - **Chronological Out-of-Sample Causal Elo + L2 Logistic Win-Probability Model** (trained strictly causally on 1,229 earlier GRID games with internal chronological L2 tuning and evaluated on **308 strictly future holdout pro games**, zero train–serve skew): **`66.2%` Accuracy** (vs `55.8%` Blue-side base rate, `+10.4 pp`), **`0.688` ROC-AUC**, **Brier Score `0.2198`** vs `0.2485` baseline (**`-11.5%`** Brier error reduction), and **5-bin ECE `0.0335`**.
+   - **Strictly Causal Pro Coach Pick Alignment Backtest (`3,080` Future Pro Picks across the 308 Holdout Games)**: **`46.8%` Top-5 Recall** vs `35.0%` Meta-Only baseline (**`+11.8 pp` / `+33.7%` relative**), **`65.8%` Top-10 Recall**, **MRR `0.294`** (`+40.0%` vs `0.210`), and **`50.1%` Top-5 Recall on Game 3+ Deep Hard Fearless picks** (`900` picks, vs `36.9%` Meta baseline).
+   - **True Ply-2 Minimax Lookahead + Snake Double-Pick & Score-Aware Markov Regret**: Simulates opponent optimal replies (`<8ms`), computes **Softmax + Role-VORP counterfactual `+X.X% WP`** across all threatening Ban cards, previews **Snake Double-Pick pairs (`R1+R2`, `B2+B3`, `B4+B5`)**, and scales Hard Fearless Series Regret dynamically with exact Bo5 match score (`1-1` `E[rem]=1.50g` vs `2-0` match point `0.75g`).
+   - Every recommendation card shows `+X.X% WP` shift, `↳ 2-Ply Reply` (and `Snake Pair`), plain-English tactical badges, and an interactive `i` 7-factor numerical inspector.
+
+| Strictly Causal OOS Ablation (`308` Future Pro Games) | Accuracy | ROC-AUC | Brier Score |
+| --- | :---: | :---: | :---: |
+| Blue-Side Base Rate | 55.8% | 0.500 | 0.2485 |
+| Team WR + Side (v1 Prior) | 62.0% | 0.651 | 0.2308 |
+| + Causal Elo & Decayed 14m Macro | 64.6% | 0.686 | 0.2203 |
+| **+ Full Draft (EB + Mastery + Syn + Lane Counter)** | **66.2%** | **0.688** | **0.2198** |
 
 3. **Draft-to-First-14-Minute Macro Bridge**
    - Connects live draft composition profiles (`Carry`, `Frontline`, `Engage`, `Vision`, `Early Spike`) directly to each team's GRID early-game telemetry: **14m Gold Diff**, **First Blood %**, **First VoidGrub vs First Drake priority**, **Top/Mid/Bot turret plate bias**, and a **pure vector SVG Summoner's Rift Tactical Radar** (`12×12` binned 0–10m Kill & Death zones, zero copyrighted Riot art).

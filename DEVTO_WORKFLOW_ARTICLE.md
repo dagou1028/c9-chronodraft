@@ -1,11 +1,11 @@
 ---
-title: "How Contract-First AI Guardrails in PyCharm & Junie Turned 745 Messy GRID Esports Feeds into a 0.666-AUC Hard Fearless Draft Engine"
+title: "How Contract-First AI Guardrails in PyCharm & Junie Turned 745 Messy GRID Esports Feeds into a 0.688-AUC Hard Fearless Draft Engine"
 published: false
-description: "A deep technical case study on pairing PyCharm 2026.1.1, JetBrains Air, and Junie with .junie/guidelines.md, Empirical Bayes shrinkage, 5! bipartite matching, and zero-leak Git gates for Cloud9 x JetBrains Hackathon 2026."
+description: "A deep technical case study on pairing PyCharm 2026.1.1, JetBrains Air, and Junie with .junie/guidelines.md, Causal Elo + L2 calibration, 50.1% G3+ Pro Pick alignment, 5! bipartite matching, and zero-leak Git gates for Cloud9 x JetBrains Hackathon 2026."
 tags: jetbrains, pycharm, ai, machinelearning
 ---
 
-# How Contract-First AI Guardrails in PyCharm & Junie Turned 745 Messy GRID Esports Feeds into a 0.666-AUC Hard Fearless Draft Engine
+# How Contract-First AI Guardrails in PyCharm & Junie Turned 745 Messy GRID Esports Feeds into a 0.688-AUC Hard Fearless Draft Engine
 
 > **Project:** [C9 ChronoDraft](https://github.com/dagou1028/c9-chronodraft) · **Live Demo:** [dagou1028.github.io/c9-chronodraft](https://dagou1028.github.io/c9-chronodraft/)  
 > **Event:** Cloud9 × JetBrains: Sky's The Limit Hackathon 2026 (Category 2 + *Best AI-Powered Workflow Story*)
@@ -37,24 +37,24 @@ By giving **Junie** and **JetBrains Air** explicit invariants up front—instead
 - NEVER commit stl-hackathon-2026-grid-starter/, *.zst, *.jsonl, meta/*.csv, or *.duckdb.
 ```
 
-> **[INSERT PYCHARM SCREENSHOT 1: PyCharm 2026.1.1 showing `.idea/runConfigurations/` executing `Pytest_Suite` (6/6 passed) alongside `Verify_No_Data_Leak` (`[PASS] Checked 37 candidate/tracked files. Zero GRID data leaks.`)]**
+> **[INSERT PYCHARM SCREENSHOT 1: PyCharm 2026.1.1 showing `.idea/runConfigurations/` executing `Pytest_Suite` (7/7 passed) alongside `Verify_No_Data_Leak` (`[PASS] Checked 38 candidate/tracked files. Zero GRID data leaks.`)]**
 
 ---
 
-## 2. Four Real GRID Data Traps (Before vs. After)
+## 2. Five Real GRID Data & Modeling Traps (Before vs. After)
 
-### Trap 1: Unordered `team.players` Arrays & Trailing Whitespace
+### Trap 1: Unordered `team.players` Arrays, Trailing Whitespace & Stage Test Accounts (`LECTest1`)
 **Before (Naive Prototype):**  
-Assuming `game.teams[0].players[0..4]` maps to `[TOP, JUNGLE, MID, BOT, SUPPORT]`. In real GRID feeds—such as LCS 2026 Playoffs series `3000374`—the Support player sits at index `0` and Top sits at index `3`, while player names occasionally contain trailing whitespace (e.g., `"Loki "`). Indexing by array position silently misassigns entire champion pools and corrupts lane matchup tables.
+Assuming `game.teams[0].players[0..4]` maps to `[TOP, JUNGLE, MID, BOT, SUPPORT]`. In real GRID feeds—such as LCS 2026 Playoffs series `3000374`—the Support player sits at index `0` and Top sits at index `3`, player names contain trailing whitespace (e.g., `"Loki "`), and an emergency Riot tournament-realm test account (`"LECTest1"`, `pid=123346`) even evicted G2 Esports's starter `BrokenBlade` during naive recency roster resolution!
 
-**After (3-Stage Telemetry Classifier in `etl/grid_parser.py`):**  
-Working with Junie against inspected Cloud9 Kia feeds, `infer_team_roles()` classifies every player strictly from in-game telemetry (`neutralMinion` kills, `minion` kills, `visionScore`, and `0–9m` map coordinates from `player-completed-increaseLevel`), stabilized by cross-game player majority vote:
+**After (3-Stage Telemetry Classifier + Placeholder Starter Guard in `etl/grid_parser.py` & `etl/analytics.py`):**  
+Working with Junie against inspected Cloud9 Kia and LEC feeds, `infer_team_roles()` classifies every player strictly from in-game telemetry (`neutralMinion` kills, `minion` kills, `visionScore`, and `0–9m` map coordinates from `player-completed-increaseLevel`), stabilized by cross-game player majority vote, while `_is_placeholder_player()` filters out tournament-realm test accounts (`LECTest1`) during active starter selection—restoring `BrokenBlade` (`32` unique champs, `22` comfort depth) on G2 Esports:
 
 1. **Jungle**: Highest `neutralMinion` kills (`230+` vs `0–5` for laners).
 2. **Support**: Lowest `minion` kills among the remaining four players, tie-broken by highest `visionScore`.
 3. **Top / Mid / Bot**: Sorted by descending median `(y - x)` on Summoner's Rift (`TOP` in the upper-left corner has the largest `y - x`, `MID` clusters near the diagonal `0`, `BOT` sits at the lowest `y - x`).
 
-Every edge case—including a shuffled `[SUPPORT, BOT, JUNGLE, MID, TOP]` array and `"Loki "` whitespace trimming—is locked down in `test_role_inference_handles_arbitrary_slot_order()`.
+Every edge case—including a shuffled `[SUPPORT, BOT, JUNGLE, MID, TOP]` array, `"Loki "` whitespace trimming, and `LECTest1` filtering—is locked down in `test_role_inference_handles_arbitrary_slot_order()` and `test_placeholder_stage_account_filter()`.
 
 ---
 
@@ -67,33 +67,44 @@ Reading every `series-ended-game` or `game-state-tick` blindly without session b
 
 ---
 
-### Trap 3: Small-Sample `1-0` Win-Rate Illusions & Non-Causal Leakage
+### Trap 3: Small-Sample `1-0` Win-Rate Illusions, Un-Decayed Team Strength & Non-Causal Leakage
 **Before (Naive Prototype):**  
-Ranking picks by raw player win rate (`1-0 = 100% WR`) and fitting draft weights on full-dataset averages (which leaks future tournament outcomes into earlier games).
+Ranking picks by raw player win rate (`1-0 = 100% WR`), using un-decayed team win rates that treat beating a bottom-tier squad the same as beating Gen.G, and fitting draft weights on full-dataset averages (leaking future tournament outcomes into earlier games).
 
-**After (Empirical Bayes Shrinkage + Chronological Out-of-Sample L2 Logistic Regression in `etl/analytics.py`):**  
-First, `empirical_bayes_rate(wins, games, prior_mean, prior_strength)` shrinks small-sample champion and player records toward the Beta-Binomial prior (`k = 12.0` global, `k = 8.0` player comfort). Second, `calibrate_draft_win_model()` sorts all games chronologically by `(scheduled_start, series_id, game_number)`, accumulates team, side, 14-minute gold differential, champion EB, player mastery, synergy, and counter statistics **strictly before** extracting each game's feature vector, skips a 160-game burn-in window, trains an L2-regularized logistic regression in pure Python stdlib on the earliest **1,229 games**, and evaluates strictly out-of-sample on the final **308 future pro games**:
+**After (Causal Online Elo + Empirical Bayes + Strictly Causal L2 Logistic & Pro Alignment Backtest in `etl/analytics.py`):**  
+First, `empirical_bayes_rate(wins, games, prior_mean, prior_strength)` shrinks small-sample champion and player records toward the Beta-Binomial prior (`k = 12.0` global, `k = 8.0` player comfort). Second, `calibrate_draft_win_model()` sorts all games chronologically by `(scheduled_start, series_id, game_number)`, accumulates **Causal Online Elo** (with off-season mean reversion and `+25 Elo` Blue-side expected edge), **exponentially decayed 14m Gold Diff (`decay=0.90`)**, side priors, champion EB, player mastery, synergy, and **role-aware same-lane counters (`1.45×`)** **strictly before** observing each match—matching browser inference 1-to-1 with **zero train–serve skew**. L2 regularization (`L2=0.04`) is selected via an internal chronological split of the 1,229-game training set only, then evaluated strictly out-of-sample on the final **308 future pro games**:
 
-| Evaluation Metric | Naive Coin-Flip / Base-Rate Prior | Chronological OOS L2 Logistic Model (`308` Future Pro Games) | Delta |
-| --- | --- | --- | --- |
-| **Classification Accuracy** | ~52.0% (Blue-side prior) | **63.0%** | **+11.0 pp** |
-| **ROC-AUC (Rank Discrimination)** | 0.500 | **0.666** | **+0.166** |
-| **Brier Score (Calibration Error)** | 0.2485 | **0.2262** | **-9.0% error** |
+| Strictly Causal OOS Ablation (`308` Future Pro Games) | Accuracy | ROC-AUC | Brier Score |
+| --- | :---: | :---: | :---: |
+| Blue-Side Base Rate | 55.8% | 0.500 | 0.2485 |
+| Team WR + Side (v1 Prior) | 62.0% | 0.651 | 0.2308 |
+| + Causal Elo & Decayed 14m Macro | 64.6% | 0.686 | 0.2203 |
+| **+ Full Draft (EB + Mastery + Syn + Lane Counter)** | **66.2%** | **0.688** | **0.2198** (`-11.5%` error, ECE `0.0335`) |
 
-The fitted weights (`earlyMacro: 0.0449`, `teamPrior: 0.0213`, `champStrength: 0.0116`, `mastery: 0.0111`, `sidePrior: 0.0098`, `counter: 0.0057`, `synergy: 0.0023`) ship inside `web/public/data/meta_summary.json` (~1 KB) and power the live War Room's **Calibrated Win Probability Meter** and per-card `+X.X% WP` shift pills.
+To verify **recommendation fidelity** (not just outcome prediction), we also ran a strictly causal **Pro Coach Pick Alignment Backtest** across all **3,080 real pro picks** inside those 308 future holdout games under live Hard Fearless burnouts:
+
+| Pro Pick Alignment (`3,080` Future Pro Picks) | Meta-Only Baseline | C9 ChronoDraft Causal Engine | Gain |
+| --- | :---: | :---: | :---: |
+| **Top-5 Recall (All Games)** | 35.0% | **46.8%** | **+11.8 pp (`+33.7%` rel)** |
+| **Top-10 Recall (All Games)** | 54.7% | **65.8%** | **+11.1 pp** |
+| **Mean Reciprocal Rank (MRR)** | 0.210 | **0.294** | **+40.0% rel** |
+| **Game 3+ Hard Fearless Top-5 (`900` picks)** | 36.9% | **50.1%** | **+13.2 pp** |
+
+The fitted weights (`eloDiff: 0.3194`, `earlyMacro: 0.0552`, `champStrength: 0.0147`, `sidePrior: 0.0122`, `mastery: 0.0071`, `counter: 0.0006`, `synergy: 0.0005`) ship inside `web/public/data/meta_summary.json` (~1.4 KB) and power the live War Room's **Calibrated Win Probability Meter** and per-card `+X.X% WP` shift pills.
 
 > **[INSERT PYCHARM SCREENSHOT 2: Junie / JetBrains Air session in PyCharm reading `.junie/guidelines.md` while verifying `calibrate_draft_win_model` and `fearlessEngine.ts` unit tests]**
 
 ---
 
-### Trap 4: Greedy Flex-Pick Trapping & 1-Ply Myopia
+### Trap 4 & 5: Greedy Flex-Pick Trapping, 1-Ply Myopia & Score-Blind Series Regret
 **Before (v1 Greedy Heuristic):**  
-Assigning roles greedily in pick order. If Blue drafts `Aurora` (`MID/TOP` flex) on B1 and `Orianna` (`MID`-only) on B2, a greedy slot matcher locks `Aurora` into `MID` first and traps `Orianna` out of her only lane—while a 1-ply scorer fails to anticipate how Red's immediate counter-reply punishes an unshielded `Azir` blind pick.
+Assigning roles greedily in pick order (`Aurora` locks `MID` and traps `Orianna`), leaving Bans #2–#6 without a counterfactual `ΔWP`, ignoring consecutive Snake Double-Pick turns (`R1+R2`, `B2+B3`, `B4+B5`), and treating Bo5 Game 3 identically whether the series is `1-1` or `2-0` match point.
 
-**After (`solveOptimalRoles` + `recommendDraftOptions` in `web/src/engine/fearlessEngine.ts`):**  
-- **Exact Maximum-Weight Bipartite Role Assignment (`solveOptimalRoles`):** Exhaustively evaluates up to `5! = 120` role permutations in `<0.05ms`, sliding `Aurora` cleanly to `TOP` when `Orianna` locks `MID`, while tracking `flexOptions` (lane disguise) across open roles.
-- **True 2-Ply Adversarial Minimax Lookahead (`recommendDraftOptions`):** Simulates the opponent's optimal counter-reply `b*` across the top 14 candidates in `<8ms` client-side—attenuating counter-exposure by `45%` (`flexShield = 0.55`) when a pick remains multi-role disguised before step 12, applying a `28`-point penalty in Ban Phase 2 against banning roles the enemy has already filled, and pairing with **Continuous Convex Hard Fearless Series Regret** (`expectedFutureGames` × replacement mastery drop, decaying to `0` in deciding Map 3 / Map 5).
-- **8/8 `Vitest` Proofs (`web/src/engine/fearlessEngine.test.ts`):** Every invariant—from `Aurora + Orianna` bipartite reassignment to Ban Phase 2 wasted-ban penalties and `Bo5 G1 > Bo3 G1 > Bo5 G5 = 0` series regret—runs in **17–19ms**.
+**After (`solveOptimalRoles` + `recommendDraftOptions` + Markov `expectedFutureGames` in `web/src/engine/fearlessEngine.ts`):**  
+- **Exact Maximum-Weight Bipartite Role Assignment (`solveOptimalRoles`):** Exhaustively evaluates up to `5! = 120` role permutations in `<0.05ms`, sliding `Aurora` cleanly to `TOP` when `Orianna` locks `MID`, while tracking `flexOptions` (lane disguise).
+- **True 2-Ply Adversarial Minimax + Softmax/VORP Ban `ΔWP` + Snake Double-Pick Lookahead:** Simulates the opponent's optimal counter-reply across the top 14 candidates in `<8ms` client-side, computes counterfactual **Softmax + Role-VORP `+X.X% WP`** across every threatening Ban card, and previews **Snake Pair combos** on `R1`, `B2`, and `B4`.
+- **Score-Aware Markov Hard Fearless Series Regret:** Computes exact recursive `E[rem | wB, wR]`—so Bo5 Game 3 at **`1-1` (`E[rem] = 1.50g`)** applies twice the future depth protection of **`2-0` match point (`E[rem] = 0.75g`)**, decaying to `0` on Map 5!
+- **10/10 `Vitest` Proofs (`web/src/engine/fearlessEngine.test.ts`):** Every invariant—from `Aurora + Orianna` bipartite reassignment to Ban Phase 2 wasted-ban penalties, `1-1 vs 2-0` Markov regret, Softmax Ban `ΔWP`, and `R1` Snake Pairs—runs in **~23ms**.
 
 ---
 
@@ -102,9 +113,9 @@ Assigning roles greedily in pick order. If Blue drafts `Aurora` (`MID/TOP` flex)
 Instead of relying on manual pre-push discipline, **PyCharm Run Configurations** and **GitHub Actions** (`.github/workflows/deploy-pages.yml`) share the exact same enforcement chain:
 
 ```bash
-python scripts/verify_no_data_leak.py   # [PASS] Checked 37 candidate/tracked files. Zero GRID data leaks.
-python -m pytest -v                    # 6 passed in 0.12s
-cd web && npm test && npm run build    # 8 passed in 17ms · vite build -> GitHub Pages
+python scripts/verify_no_data_leak.py   # [PASS] Checked 38 candidate/tracked files. Zero GRID data leaks.
+python -m pytest -v                    # 7 passed in 0.36s
+cd web && npm test && npm run build    # 10 passed in 23ms · vite build -> GitHub Pages
 ```
 
 Even if a developer accidentally drops a `.zst`, `.jsonl`, `meta/*.csv`, `.sqlite`, `.parquet`, or `.duckdb` file into the working tree without staging it, `verify_no_data_leak.py` inspects `git ls-files`, `git diff --cached`, and `git ls-files --others --exclude-standard` and aborts the build before any commit or Pages deployment can succeed.

@@ -448,4 +448,88 @@ describe("C9 ChronoDraft — Quantitative 2-Ply Hard Fearless Engine", () => {
     expect(md).toContain("Calibrated Draft Win Probability");
     expect(md).toContain("Wukong");
   });
+
+  it("scales Markov Hard Fearless series regret dynamically with Bo5 match score (1-1 vs 2-0)", () => {
+    // Bo5 Game 3: 1-1 tied guarantees G4 + 50% G5 (E[rem] = 1.50g) vs 2-0 match point (E[rem] = 0.75g)
+    expect(expectedFutureGames(3, "Bo5", 1, 1)).toBeCloseTo(1.5, 2);
+    expect(expectedFutureGames(3, "Bo5", 2, 0)).toBeCloseTo(0.75, 2);
+
+    const blue = makeTeam("c9", "Cloud9 Kia", [
+      { id: "c_azir", name: "Azir", mastery: 86 },
+      { id: "c_ori", name: "Orianna", mastery: 62 },
+    ]);
+    const red = makeTeam("tl", "Team Liquid Alienware", [{ id: "c_syndra", name: "Syndra", mastery: 72 }]);
+
+    const tiedGames: CompletedGameRecord[] = [
+      { gameNumber: 1, blueTeamId: "c9", redTeamId: "tl", winnerSide: "blue", bluePicks: [], redPicks: [], blueBans: [], redBans: [] },
+      { gameNumber: 2, blueTeamId: "c9", redTeamId: "tl", winnerSide: "red", bluePicks: [], redPicks: [], blueBans: [], redBans: [] },
+    ];
+    const matchPointGames: CompletedGameRecord[] = [
+      { gameNumber: 1, blueTeamId: "c9", redTeamId: "tl", winnerSide: "blue", bluePicks: [], redPicks: [], blueBans: [], redBans: [] },
+      { gameNumber: 2, blueTeamId: "c9", redTeamId: "tl", winnerSide: "blue", bluePicks: [], redPicks: [], blueBans: [], redBans: [] },
+    ];
+
+    const tiedAzir = recommendDraftOptions({
+      slot: PRO_DRAFT_SEQUENCE[6],
+      gameNumber: 3,
+      seriesFormat: "Bo5",
+      blueTeam: blue,
+      redTeam: red,
+      completedGames: tiedGames,
+      currentActions: [],
+      champions: sampleChamps,
+    }).find((r) => r.champion.id === "c_azir");
+
+    const mpAzir = recommendDraftOptions({
+      slot: PRO_DRAFT_SEQUENCE[6],
+      gameNumber: 3,
+      seriesFormat: "Bo5",
+      blueTeam: blue,
+      redTeam: red,
+      completedGames: matchPointGames,
+      currentActions: [],
+      champions: sampleChamps,
+    }).find((r) => r.champion.id === "c_azir");
+
+    expect(tiedAzir!.breakdown.futureFlexCost).toBeGreaterThan(mpAzir!.breakdown.futureFlexCost);
+  });
+
+  it("computes Softmax counterfactual Ban ΔWP across multiple bans and emits Snake Double-Pick pairs on R1", () => {
+    const blue = makeTeam("c9", "Cloud9 Kia", [
+      { id: "c_azir", name: "Azir", mastery: 82 },
+      { id: "c_ori", name: "Orianna", mastery: 70 },
+    ]);
+    const red = makeTeam("tl", "Team Liquid Alienware", [
+      { id: "c_syndra", name: "Syndra", mastery: 84 },
+      { id: "c_aurora", name: "Aurora", mastery: 78 },
+    ]);
+
+    const banRecs = recommendDraftOptions({
+      slot: PRO_DRAFT_SEQUENCE[0], // BB1
+      gameNumber: 1,
+      seriesFormat: "Bo5",
+      blueTeam: blue,
+      redTeam: red,
+      completedGames: [],
+      currentActions: [],
+      champions: sampleChamps,
+      limit: 5,
+    });
+    expect(banRecs.filter((r) => r.winProbDelta > 0).length).toBeGreaterThanOrEqual(2);
+
+    // R1 (step 8) is the lead pick of Red's R1+R2 snake double-pick turn
+    const r1Recs = recommendDraftOptions({
+      slot: PRO_DRAFT_SEQUENCE[7], // R1
+      gameNumber: 1,
+      seriesFormat: "Bo5",
+      blueTeam: blue,
+      redTeam: red,
+      completedGames: [],
+      currentActions: [{ step: 7, side: "blue", type: "pick", championId: "c_ksante" }],
+      champions: sampleChamps,
+      limit: 4,
+    });
+    expect(r1Recs[0].comboPair).toBeDefined();
+    expect(r1Recs[0].comboPair!.role).not.toBe(r1Recs[0].targetRole);
+  });
 });

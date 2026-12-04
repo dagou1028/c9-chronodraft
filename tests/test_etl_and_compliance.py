@@ -8,7 +8,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from etl.analytics import _roc_auc, build_aggregate_bundle, calibrate_draft_win_model, empirical_bayes_rate
+from etl.analytics import (
+    _is_placeholder_player,
+    _roc_auc,
+    build_aggregate_bundle,
+    calibrate_draft_win_model,
+    empirical_bayes_rate,
+)
 from etl.grid_parser import coord_to_bin, infer_team_roles, parse_envelopes
 from scripts.verify_no_data_leak import check_paths
 
@@ -296,8 +302,19 @@ def test_roc_auc_and_causal_draft_calibration() -> None:
             )
         )
 
-    model = calibrate_draft_win_model(parsed)
+    model, elo_map, ewma_gd14 = calibrate_draft_win_model(parsed)
     assert model["trainGames"] > 0
     assert model["holdoutGames"] > 0
     assert 0.0 <= model["holdoutAuc"] <= 1.0
+    assert "eloDiff" in model["weights"]
     assert "earlyMacro" in model["weights"]
+    assert len(model["ablation"]) == 4
+    assert "47351" in elo_map and "47363" in elo_map
+    assert "47351" in ewma_gd14
+
+
+def test_placeholder_stage_account_filter() -> None:
+    assert _is_placeholder_player("LECTest1") is True
+    assert _is_placeholder_player("LCSTest2") is True
+    assert _is_placeholder_player("BrokenBlade") is False
+    assert _is_placeholder_player("Blaber") is False

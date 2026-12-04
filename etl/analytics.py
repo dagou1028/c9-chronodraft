@@ -6,10 +6,33 @@ or reconstructible event dumps) suitable for client-side <10ms draft recommendat
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter, defaultdict
+from datetime import datetime
 from typing import Any
 
 from etl.grid_parser import HEAT_GRID_SIZE, ROLES, ParsedGame
+
+_PLACEHOLDER_PLAYER_RE = re.compile(r"(?:^|\b)(?:lec|lcs|lck|lta|riot)?test\d*$|^(?:sub|player)\d+$", re.IGNORECASE)
+
+
+def _is_placeholder_player(player_name: str) -> bool:
+    """Detect Riot tournament-realm placeholder accounts (e.g. G2's 'LECTest1') so they never evict starters."""
+    cleaned = (player_name or "").strip()
+    if not cleaned:
+        return True
+    return bool(_PLACEHOLDER_PLAYER_RE.search(cleaned))
+
+
+def _parse_iso_day(ts: str) -> float:
+    """Convert ISO timestamp prefix into monotonic day count for causal off-season Elo decay."""
+    if not ts or len(ts) < 10:
+        return 0.0
+    try:
+        dt = datetime.strptime(ts[:10], "%Y-%m-%d")
+        return dt.toordinal()
+    except ValueError:
+        return 0.0
 
 
 def empirical_bayes_rate(wins: float, games: float, prior_mean: float = 0.5, prior_strength: float = 12.0) -> float:
@@ -49,62 +72,202 @@ def _roc_auc(y_true: list[float], y_score: list[float]) -> float:
     return (rank_sum - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg)
 
 
-def calibrate_draft_win_model(games: list[ParsedGame]) -> dict[str, Any]:
-    """Chronological, strictly causal L2-regularized Logistic Regression backtest on GRID games.
+def _ece(y_true: list[float], y_score: list[float], n_bins: int = 5) -> float:
+    """5-bin Expected Calibration Error (ECE) in pure Python stdlib."""
+    if not y_true:
+        return 0.0
+    n = len(y_true)
+    ece = 0.0
+    for b in range(n_bins):
+        lo = b / n_bins
+        hi = (b + 1) / n_bins
+        idx = [i for i, p in enumerate(y_score) if (lo <= p < hi) or (b == n_bins - 1 and p == hi)]
+        if not idx:
+            continue
+        avg_p = sum(y_score[i] for i in idx) / len(idx)
+        avg_y = sum(y_true[i] for i in idx) / len(idx)
+        ece += (len(idx) / n) * abs(avg_p - avg_y)
+    return ece
 
-    Computes pre-game features using ONLY strictly earlier matches (zero future leakage),
-    fits weights on the chronological first 80%, and evaluates out-of-sample on the final 20%.
+
+def _fit_l2_logistic(
+    x_tr: list[list[float]],
+    y_tr: list[float],
+    col_indices: list[int],
+    l2: float = 0.12,
+    steps: int = 450,
+    lr: float = 0.08,
+) -> tuple[float, list[float]]:
+    """Fit L2-regularized monotonic logistic regression on selected feature columns."""
+    n_tr = len(x_tr)
+    k = len(col_indices)
+    means = [sum(r[c] for r in x_tr) / n_tr for c in col_indices]
+    stds = [
+        max(1e-6, math.sqrt(sum((r[c] - means[j]) ** 2 for r in x_tr) / n_tr))
+        for j, c in enumerate(col_indices)
+    ]
+    z_tr = [[(r[c] - means[j]) / stds[j] for j, c in enumerate(col_indices)] for r in x_tr]
+
+    b0 = 0.0
+    w = [0.08] * k
+    for _ in range(steps):
+        gb = 0.0
+        gw = [0.0] * k
+        for z, y in zip(z_tr, y_tr):
+            pred = _sigmoid(b0 + sum(w[j] * z[j] for j in range(k)))
+            err = pred - y
+            gb += err
+            for j in range(k):
+                gw[j] += err * z[j]
+        b0 -= lr * (gb / n_tr)
+        for j in range(k):
+            w[j] = max(0.005, w[j] - lr * (gw[j] / n_tr + l2 * w[j]))
+
+    raw_w = [w[j] / stds[j] for j in range(k)]
+    raw_b0 = b0 - sum(raw_w[j] * means[j] for j in range(k))
+    return raw_b0, raw_w
+
+
+def _eval_logistic(
+    x_te: list[list[float]],
+    y_te: list[float],
+    col_indices: list[int],
+    raw_b0: float,
+    raw_w: list[float],
+) -> tuple[float, float, float, float]:
+    """Return (accuracy, auc, brier, ece) on holdout split."""
+    preds = [
+        _sigmoid(raw_b0 + sum(raw_w[j] * r[c] for j, c in enumerate(col_indices)))
+        for r in x_te
+    ]
+    acc = sum(1 for p, y in zip(preds, y_te) if (p >= 0.5) == (y >= 0.5)) / len(y_te)
+    brier = sum((p - y) ** 2 for p, y in zip(preds, y_te)) / len(y_te)
+    auc = _roc_auc(y_te, preds)
+    ece = _ece(y_te, preds)
+    return acc, auc, brier, ece
+
+
+def calibrate_draft_win_model(
+    games: list[ParsedGame],
+    resolved_roles_by_game: dict[str, dict[str, str]] | None = None,
+) -> tuple[dict[str, Any], dict[str, float], dict[str, float]]:
+    """Chronological, strictly causal Elo + L2 Logistic Regression & Pro-Pick Alignment backtest.
+
+    Computes ALL features strictly BEFORE observing each match (zero future leakage),
+    tunes L2 penalty via an internal chronological split of the training set only,
+    evaluates out-of-sample on the final 20% future games, and also evaluates
+    causal Pro Coach Pick Alignment (Top-5 / Top-10 Recall & MRR) on the same holdout.
+    Returns (draft_model_summary, final_team_elo_map, final_team_ewma_gd14_map).
     """
     default_weights = {
         "intercept": 0.04,
-        "teamPrior": 0.025,
-        "sidePrior": 0.012,
-        "earlyMacro": 0.035,
-        "champStrength": 0.014,
-        "mastery": 0.015,
-        "synergy": 0.004,
-        "counter": 0.007,
+        "eloDiff": 0.35,
+        "teamPrior": 0.015,
+        "sidePrior": 0.010,
+        "earlyMacro": 0.040,
+        "champStrength": 0.012,
+        "mastery": 0.012,
+        "synergy": 0.005,
+        "counter": 0.008,
     }
     if len(games) < 40:
-        return {
-            "method": "Chronological L2-Regularized Logistic Calibration (Prior Fallback)",
+        fallback = {
+            "method": "Chronological Causal Elo + L2 Logistic Calibration (Prior Fallback)",
             "trainGames": 0,
             "holdoutGames": 0,
             "holdoutAccuracyPct": 50.0,
             "holdoutAuc": 0.5,
             "holdoutBrier": 0.25,
             "baselineBrier": 0.25,
+            "holdoutEce": 0.0,
             "weights": default_weights,
+            "ablation": [],
+            "proAlignment": {
+                "evaluatedPicks": 0,
+                "metaTop5RecallPct": 0.0,
+                "engineTop5RecallPct": 0.0,
+                "metaTop10RecallPct": 0.0,
+                "engineTop10RecallPct": 0.0,
+                "metaMrr": 0.0,
+                "engineMrr": 0.0,
+                "g3PlusPicks": 0,
+                "g3PlusMetaTop5Pct": 0.0,
+                "g3PlusEngineTop5Pct": 0.0,
+            },
         }
+        return fallback, {}, {}
 
     ordered = sorted(games, key=lambda g: (g.scheduled_start, g.series_id, g.game_number))
 
-    # Causal online state (updated ONLY after extracting features for each game)
+    # Causal online state (updated strictly AFTER extracting features & evaluating each game)
+    team_elo: defaultdict[str, float] = defaultdict(lambda: 1500.0)
+    team_last_day: dict[str, float] = {}
     t_games: Counter[str] = Counter()
     t_wins: Counter[str] = Counter()
     t_blue_g: Counter[str] = Counter()
     t_blue_w: Counter[str] = Counter()
     t_red_g: Counter[str] = Counter()
     t_red_w: Counter[str] = Counter()
-    t_gd14_sum: defaultdict[str, float] = defaultdict(float)
-    t_gd14_n: Counter[str] = Counter()
+    t_gd14_ewma_num: defaultdict[str, float] = defaultdict(float)
+    t_gd14_ewma_den: defaultdict[str, float] = defaultdict(float)
     c_games: Counter[str] = Counter()
     c_wins: Counter[str] = Counter()
+    c_bans: Counter[str] = Counter()
+    c_role_games: dict[str, Counter[str]] = defaultdict(Counter)
     pc_games: Counter[tuple[str, str]] = Counter()
     pc_wins: Counter[tuple[str, str]] = Counter()
     syn_g: Counter[tuple[str, str]] = Counter()
     syn_w: Counter[tuple[str, str]] = Counter()
     cnt_g: Counter[tuple[str, str]] = Counter()
     cnt_w: Counter[tuple[str, str]] = Counter()
+    lane_cnt_g: Counter[tuple[str, str]] = Counter()
+    lane_cnt_w: Counter[tuple[str, str]] = Counter()
+    series_burned: dict[str, set[str]] = defaultdict(set)
 
+    # Pre-determine exact holdout start index (matching the 80/20 split after burn-in)
+    valid_game_indices = [
+        idx for idx, g in enumerate(ordered)
+        if sum(1 for p in g.players if p.side == "blue") == 5
+        and sum(1 for p in g.players if p.side == "red") == 5
+    ]
+    n_valid = len(valid_game_indices)
+    burn_in = min(160, n_valid // 5)
+    holdout_valid_start = burn_in + int((n_valid - burn_in) * 0.8)
+    holdout_start_order_idx = valid_game_indices[holdout_valid_start] if holdout_valid_start < n_valid else len(ordered)
+
+    # Feature columns: [0:eloDiff, 1:teamPrior, 2:sidePrior, 3:earlyMacro, 4:champStrength, 5:mastery, 6:synergy, 7:counter]
     rows_x: list[list[float]] = []
     rows_y: list[float] = []
 
-    for g in ordered:
+    # Pro Coach Alignment accumulators on strictly future holdout games
+    align_total = 0
+    align_meta_top5 = 0
+    align_eng_top5 = 0
+    align_meta_top10 = 0
+    align_eng_top10 = 0
+    align_meta_rr = 0.0
+    align_eng_rr = 0.0
+    g3p_total = 0
+    g3p_meta_top5 = 0
+    g3p_eng_top5 = 0
+    total_causal_games = 0
+
+    for order_idx, g in enumerate(ordered):
+        g_day = _parse_iso_day(g.scheduled_start)
+        # Apply causal off-season mean reversion to Elo if >45 days between matches
+        for tid in (g.blue_team_id, g.red_team_id):
+            prev_day = team_last_day.get(tid)
+            if prev_day is not None and g_day - prev_day > 45.0:
+                team_elo[tid] = 1500.0 + 0.78 * (team_elo[tid] - 1500.0)
+
+        rmap = resolved_roles_by_game.get(g.game_id, {}) if resolved_roles_by_game else {}
         blue_players = [p for p in g.players if p.side == "blue"]
         red_players = [p for p in g.players if p.side == "red"]
+
         if len(blue_players) == 5 and len(red_players) == 5:
             b_tid, r_tid = g.blue_team_id, g.red_team_id
+            elo_diff = (team_elo[b_tid] - team_elo[r_tid]) / 100.0
+
             b_team_eb = empirical_bayes_rate(t_wins[b_tid], t_games[b_tid], 0.5, 10.0)
             r_team_eb = empirical_bayes_rate(t_wins[r_tid], t_games[r_tid], 0.5, 10.0)
             team_prior_diff = 100.0 * (b_team_eb - r_team_eb)
@@ -113,9 +276,9 @@ def calibrate_draft_win_model(games: list[ParsedGame]) -> dict[str, Any]:
             r_side_eb = empirical_bayes_rate(t_red_w[r_tid], t_red_g[r_tid], 0.48, 12.0)
             side_prior_diff = 100.0 * (b_side_eb - r_side_eb)
 
-            # Causal shrunk 14m Gold Diff (in units of 100g, shrunk toward 0 with prior strength 6)
-            b_gd14 = t_gd14_sum[b_tid] / (t_gd14_n[b_tid] + 6.0)
-            r_gd14 = t_gd14_sum[r_tid] / (t_gd14_n[r_tid] + 6.0)
+            # Causal exponentially-decayed 14m Gold Diff (in units of 100g, shrunk toward 0)
+            b_gd14 = t_gd14_ewma_num[b_tid] / (t_gd14_ewma_den[b_tid] + 5.0)
+            r_gd14 = t_gd14_ewma_num[r_tid] / (t_gd14_ewma_den[r_tid] + 5.0)
             early_macro_diff = (b_gd14 - r_gd14) / 100.0
 
             b_champ_ebs = [empirical_bayes_rate(c_wins[p.champion_id], c_games[p.champion_id], 0.5, 16.0) for p in blue_players]
@@ -132,38 +295,175 @@ def calibrate_draft_win_model(games: list[ParsedGame]) -> dict[str, Any]:
             ]
             mastery_diff = 100.0 * (sum(b_mast) / 5.0 - sum(r_mast) / 5.0)
 
-            def _syn_avg(pls: list[Any], cebs: list[float]) -> float:
-                lifts: list[float] = []
+            def _syn_score(pls: list[Any], cebs: list[float]) -> float:
+                total = 0.0
+                pairs = 0
                 for i in range(len(pls)):
                     for j in range(i + 1, len(pls)):
                         c1, c2 = pls[i].champion_id, pls[j].champion_id
                         pair = (c1, c2) if c1 < c2 else (c2, c1)
                         gn = syn_g[pair]
-                        if gn >= 3:
-                            exp_wr = 0.5 * (cebs[i] + cebs[j])
-                            obs = empirical_bayes_rate(syn_w[pair], gn, exp_wr, 10.0)
-                            lifts.append(100.0 * (obs - exp_wr))
-                return sum(lifts) / len(lifts) if lifts else 0.0
+                        if gn >= 4:
+                            exp_wr = min(0.75, max(0.25, 0.5 + (cebs[i] - 0.5) + (cebs[j] - 0.5)))
+                            obs = empirical_bayes_rate(syn_w[pair], gn, exp_wr, 8.0)
+                            total += 100.0 * (obs - exp_wr)
+                            pairs += 1
+                return total / math.sqrt(pairs) if pairs > 0 else 0.0
 
-            synergy_diff = _syn_avg(blue_players, b_champ_ebs) - _syn_avg(red_players, r_champ_ebs)
+            synergy_diff = _syn_score(blue_players, b_champ_ebs) - _syn_score(red_players, r_champ_ebs)
 
-            cnt_lifts: list[float] = []
+            # Role-aware cross-team counter lift (matches frontend 1.45x same-lane & /sqrt(hits) scaling)
+            cnt_sum = 0.0
+            cnt_hits = 0
             for bp, b_eb in zip(blue_players, b_champ_ebs):
+                b_role = rmap.get(bp.player_id, bp.inferred_role)
                 for rp, r_eb in zip(red_players, r_champ_ebs):
+                    r_role = rmap.get(rp.player_id, rp.inferred_role)
                     pair = (bp.champion_id, rp.champion_id)
+                    same_lane = b_role == r_role
+                    ln = lane_cnt_g[pair]
                     gn = cnt_g[pair]
-                    if gn >= 3:
-                        exp_wr = max(0.35, min(0.65, 0.5 + (b_eb - r_eb)))
-                        obs = empirical_bayes_rate(cnt_w[pair], gn, exp_wr, 10.0)
-                        cnt_lifts.append(100.0 * (obs - exp_wr))
-            counter_diff = sum(cnt_lifts) / len(cnt_lifts) if cnt_lifts else 0.0
+                    if same_lane and ln >= 3:
+                        exp_wr = min(0.75, max(0.25, 0.5 + (b_eb - r_eb)))
+                        obs = empirical_bayes_rate(lane_cnt_w[pair], ln, exp_wr, 8.0)
+                        cnt_sum += 100.0 * (obs - exp_wr) * 1.45
+                        cnt_hits += 1
+                    elif gn >= 5:
+                        exp_wr = min(0.75, max(0.25, 0.5 + (b_eb - r_eb)))
+                        obs = empirical_bayes_rate(cnt_w[pair], gn, exp_wr, 8.0)
+                        cnt_sum += 100.0 * (obs - exp_wr)
+                        cnt_hits += 1
+            counter_diff = cnt_sum / math.sqrt(cnt_hits) if cnt_hits > 0 else 0.0
 
-            rows_x.append([team_prior_diff, side_prior_diff, early_macro_diff, champ_diff, mastery_diff, synergy_diff, counter_diff])
+            rows_x.append([
+                elo_diff,
+                team_prior_diff,
+                side_prior_diff,
+                early_macro_diff,
+                champ_diff,
+                mastery_diff,
+                synergy_diff,
+                counter_diff,
+            ])
             rows_y.append(1.0 if g.winner_team_id == g.blue_team_id else 0.0)
 
-        # Update causal counts strictly AFTER feature extraction
+            # Strictly Causal Pro Coach Pick Alignment Backtest on the holdout window
+            if order_idx >= holdout_start_order_idx and total_causal_games >= 100:
+                prior_burned = series_burned[g.series_id]
+                banned_in_game = {da.champion_id for da in g.draft_actions if da.action_type == "ban"}
+                player_by_champ = {p.champion_id: p for p in g.players}
+                pick_actions = [da for da in sorted(g.draft_actions, key=lambda x: x.sequence) if da.action_type == "pick"]
+                already_picked_blue: list[str] = []
+                already_picked_red: list[str] = []
+
+                for da in pick_actions:
+                    actual_cid = da.champion_id
+                    actual_player = player_by_champ.get(actual_cid)
+                    if actual_player is None:
+                        continue
+                    role = rmap.get(actual_player.player_id, actual_player.inferred_role)
+                    unavailable = prior_burned | banned_in_game | set(already_picked_blue) | set(already_picked_red)
+
+                    # Candidate pool: champions historically played in this role (plus actual pick if novel)
+                    role_cands = [
+                        cid for cid, rc in c_role_games.items()
+                        if cid not in unavailable and rc[role] >= 2
+                    ]
+                    if actual_cid not in role_cands:
+                        role_cands.append(actual_cid)
+
+                    if len(role_cands) >= 6:
+                        own_so_far = already_picked_blue if actual_player.side == "blue" else already_picked_red
+                        foe_so_far = already_picked_red if actual_player.side == "blue" else already_picked_blue
+
+                        meta_scores: list[tuple[float, str]] = []
+                        eng_scores: list[tuple[float, str]] = []
+
+                        for cid in role_cands:
+                            ceb = empirical_bayes_rate(c_wins[cid], c_games[cid], 0.5, 12.0)
+                            pres_pct = 100.0 * (c_games[cid] + c_bans[cid]) / max(1, total_causal_games)
+                            role_share = c_role_games[cid][role] / max(1, c_games[cid])
+                            # Baseline A: Pure global meta strength + presence in role
+                            m_score = (ceb * 100.0 - 45.0) * 1.15 + min(20.0, pres_pct * 0.35) + role_share * 4.0
+                            meta_scores.append((m_score, cid))
+
+                            # Engine Causal Score: Meta + Player Mastery + Live Draft Synergy + Counter
+                            pg = pc_games[(actual_player.player_id, cid)]
+                            pw = pc_wins[(actual_player.player_id, cid)]
+                            if pg > 0:
+                                peb = empirical_bayes_rate(pw, pg, ceb, 6.0)
+                                vol = min(1.0, math.log1p(pg) / math.log1p(14.0))
+                                mastery = (0.55 * vol + 0.45 * peb) * 100.0
+                                mastery_score = (mastery - 45.0) * 0.68
+                            else:
+                                mastery_score = -4.2
+
+                            syn_lift = 0.0
+                            for ally_id in own_so_far:
+                                pair = (cid, ally_id) if cid < ally_id else (ally_id, cid)
+                                if syn_g[pair] >= 4:
+                                    aeb = empirical_bayes_rate(c_wins[ally_id], c_games[ally_id], 0.5, 12.0)
+                                    ewr = min(0.75, max(0.25, 0.5 + (ceb - 0.5) + (aeb - 0.5)))
+                                    syn_lift += (empirical_bayes_rate(syn_w[pair], syn_g[pair], ewr, 8.0) - ewr) * 110.0
+
+                            cnt_lift = 0.0
+                            for foe_id in foe_so_far:
+                                pair = (cid, foe_id)
+                                if lane_cnt_g[pair] >= 3:
+                                    feb = empirical_bayes_rate(c_wins[foe_id], c_games[foe_id], 0.5, 12.0)
+                                    ewr = min(0.75, max(0.25, 0.5 + (ceb - feb)))
+                                    cnt_lift += (empirical_bayes_rate(lane_cnt_w[pair], lane_cnt_g[pair], ewr, 8.0) - ewr) * 145.0
+                                elif cnt_g[pair] >= 5:
+                                    feb = empirical_bayes_rate(c_wins[foe_id], c_games[foe_id], 0.5, 12.0)
+                                    ewr = min(0.75, max(0.25, 0.5 + (ceb - feb)))
+                                    cnt_lift += (empirical_bayes_rate(cnt_w[pair], cnt_g[pair], ewr, 8.0) - ewr) * 100.0
+
+                            e_score = m_score + mastery_score + syn_lift + cnt_lift
+                            eng_scores.append((e_score, cid))
+
+                        meta_scores.sort(key=lambda x: -x[0])
+                        eng_scores.sort(key=lambda x: -x[0])
+                        meta_rank = next(i + 1 for i, (_, cid) in enumerate(meta_scores) if cid == actual_cid)
+                        eng_rank = next(i + 1 for i, (_, cid) in enumerate(eng_scores) if cid == actual_cid)
+
+                        align_total += 1
+                        align_meta_rr += 1.0 / meta_rank
+                        align_eng_rr += 1.0 / eng_rank
+                        if meta_rank <= 5:
+                            align_meta_top5 += 1
+                        if eng_rank <= 5:
+                            align_eng_top5 += 1
+                        if meta_rank <= 10:
+                            align_meta_top10 += 1
+                        if eng_rank <= 10:
+                            align_eng_top10 += 1
+                        if g.game_number >= 3:
+                            g3p_total += 1
+                            if meta_rank <= 5:
+                                g3p_meta_top5 += 1
+                            if eng_rank <= 5:
+                                g3p_eng_top5 += 1
+
+                    if actual_player.side == "blue":
+                        already_picked_blue.append(actual_cid)
+                    else:
+                        already_picked_red.append(actual_cid)
+
+        # Update causal counts & Elo strictly AFTER feature extraction and holdout scoring
         b_won = 1 if g.winner_team_id == g.blue_team_id else 0
         r_won = 1 - b_won
+        total_causal_games += 1
+
+        # Online Elo update with +25 Elo Blue-side expected advantage
+        exp_b = 1.0 / (1.0 + 10.0 ** ((team_elo[g.red_team_id] - (team_elo[g.blue_team_id] + 25.0)) / 400.0))
+        k_factor = 26.0
+        delta_elo = k_factor * (float(b_won) - exp_b)
+        team_elo[g.blue_team_id] += delta_elo
+        team_elo[g.red_team_id] -= delta_elo
+        if g_day > 0:
+            team_last_day[g.blue_team_id] = g_day
+            team_last_day[g.red_team_id] = g_day
+
         t_games[g.blue_team_id] += 1
         t_wins[g.blue_team_id] += b_won
         t_blue_g[g.blue_team_id] += 1
@@ -172,18 +472,27 @@ def calibrate_draft_win_model(games: list[ParsedGame]) -> dict[str, Any]:
         t_wins[g.red_team_id] += r_won
         t_red_g[g.red_team_id] += 1
         t_red_w[g.red_team_id] += r_won
+
         if g.gold_diff_14m_blue is not None:
-            t_gd14_sum[g.blue_team_id] += float(g.gold_diff_14m_blue)
-            t_gd14_n[g.blue_team_id] += 1
-            t_gd14_sum[g.red_team_id] -= float(g.gold_diff_14m_blue)
-            t_gd14_n[g.red_team_id] += 1
+            decay = 0.90
+            t_gd14_ewma_num[g.blue_team_id] = t_gd14_ewma_num[g.blue_team_id] * decay + float(g.gold_diff_14m_blue)
+            t_gd14_ewma_den[g.blue_team_id] = t_gd14_ewma_den[g.blue_team_id] * decay + 1.0
+            t_gd14_ewma_num[g.red_team_id] = t_gd14_ewma_num[g.red_team_id] * decay - float(g.gold_diff_14m_blue)
+            t_gd14_ewma_den[g.red_team_id] = t_gd14_ewma_den[g.red_team_id] * decay + 1.0
+
+        for da in g.draft_actions:
+            if da.action_type == "ban":
+                c_bans[da.champion_id] += 1
 
         for p in g.players:
             pw = 1 if p.team_id == g.winner_team_id else 0
+            p_role = rmap.get(p.player_id, p.inferred_role)
             c_games[p.champion_id] += 1
             c_wins[p.champion_id] += pw
+            c_role_games[p.champion_id][p_role] += 1
             pc_games[(p.player_id, p.champion_id)] += 1
             pc_wins[(p.player_id, p.champion_id)] += pw
+            series_burned[g.series_id].add(p.champion_id)
 
         for pls, won_flag in ((blue_players, b_won), (red_players, r_won)):
             for i in range(len(pls)):
@@ -193,13 +502,25 @@ def calibrate_draft_win_model(games: list[ParsedGame]) -> dict[str, Any]:
                     syn_g[pair] += 1
                     syn_w[pair] += won_flag
         for bp in blue_players:
+            b_role = rmap.get(bp.player_id, bp.inferred_role)
             for rp in red_players:
+                r_role = rmap.get(rp.player_id, rp.inferred_role)
                 cnt_g[(bp.champion_id, rp.champion_id)] += 1
                 cnt_w[(bp.champion_id, rp.champion_id)] += b_won
                 cnt_g[(rp.champion_id, bp.champion_id)] += 1
                 cnt_w[(rp.champion_id, bp.champion_id)] += r_won
+                if b_role == r_role:
+                    lane_cnt_g[(bp.champion_id, rp.champion_id)] += 1
+                    lane_cnt_w[(bp.champion_id, rp.champion_id)] += b_won
+                    lane_cnt_g[(rp.champion_id, bp.champion_id)] += 1
+                    lane_cnt_w[(rp.champion_id, bp.champion_id)] += r_won
 
-    burn_in = min(160, len(rows_x) // 5)
+    final_elo_map = {tid: round(val, 1) for tid, val in team_elo.items()}
+    final_ewma_gd14 = {
+        tid: round(t_gd14_ewma_num[tid] / (t_gd14_ewma_den[tid] + 5.0), 1)
+        for tid in t_games
+    }
+
     xs = rows_x[burn_in:]
     ys = rows_y[burn_in:]
     split = int(len(xs) * 0.8)
@@ -207,68 +528,106 @@ def calibrate_draft_win_model(games: list[ParsedGame]) -> dict[str, Any]:
     x_te, y_te = xs[split:], ys[split:]
 
     if len(x_tr) < 20 or len(x_te) < 10:
-        return {
-            "method": "Chronological L2-Regularized Logistic Calibration (Prior Fallback)",
+        fallback = {
+            "method": "Chronological Causal Elo + L2 Logistic Calibration (Prior Fallback)",
             "trainGames": len(x_tr),
             "holdoutGames": len(x_te),
             "holdoutAccuracyPct": 50.0,
             "holdoutAuc": 0.5,
             "holdoutBrier": 0.25,
             "baselineBrier": 0.25,
+            "holdoutEce": 0.0,
             "weights": default_weights,
+            "ablation": [],
+            "proAlignment": {
+                "evaluatedPicks": 0,
+                "metaTop5RecallPct": 0.0,
+                "engineTop5RecallPct": 0.0,
+                "metaTop10RecallPct": 0.0,
+                "engineTop10RecallPct": 0.0,
+                "metaMrr": 0.0,
+                "engineMrr": 0.0,
+                "g3PlusPicks": 0,
+                "g3PlusMetaTop5Pct": 0.0,
+                "g3PlusEngineTop5Pct": 0.0,
+            },
         }
+        return fallback, final_elo_map, final_ewma_gd14
 
-    # Standardize training features for stable L2 logistic gradient descent
-    n_feat = 7
-    n_tr = len(x_tr)
-    means = [sum(r[j] for r in x_tr) / n_tr for j in range(n_feat)]
-    stds = [
-        max(1e-6, math.sqrt(sum((r[j] - means[j]) ** 2 for r in x_tr) / n_tr))
-        for j in range(n_feat)
-    ]
-    z_tr = [[(r[j] - means[j]) / stds[j] for j in range(n_feat)] for r in x_tr]
+    # Feature columns used in production model (zero train-serve skew):
+    # [0:eloDiff, 2:sidePrior, 3:earlyMacro, 4:champStrength, 5:mastery, 6:synergy, 7:counter]
+    prod_cols = [0, 2, 3, 4, 5, 6, 7]
 
-    # Fit L2 logistic regression (non-negative monotonic constraint on causal domain signals)
-    b0 = 0.0
-    w = [0.15, 0.05, 0.15, 0.08, 0.05, 0.04, 0.05]
-    lr = 0.08
-    l2 = 0.04
-    for _ in range(450):
-        gb = 0.0
-        gw = [0.0] * n_feat
-        for z, y in zip(z_tr, y_tr):
-            pred = _sigmoid(b0 + sum(w[j] * z[j] for j in range(n_feat)))
-            err = pred - y
-            gb += err
-            for j in range(n_feat):
-                gw[j] += err * z[j]
-        b0 -= lr * (gb / n_tr)
-        for j in range(n_feat):
-            w[j] = max(0.01, w[j] - lr * (gw[j] / n_tr + l2 * w[j]))
+    # Honest internal chronological validation split on training data ONLY to select L2 penalty
+    val_split = int(len(x_tr) * 0.8)
+    best_l2 = 0.12
+    best_val_brier = 999.0
+    for cand_l2 in (0.04, 0.10, 0.20, 0.35, 0.60):
+        vb0, vw = _fit_l2_logistic(x_tr[:val_split], y_tr[:val_split], prod_cols, l2=cand_l2)
+        _, _, vbrier, _ = _eval_logistic(x_tr[val_split:], y_tr[val_split:], prod_cols, vb0, vw)
+        if vbrier < best_val_brier:
+            best_val_brier = vbrier
+            best_l2 = cand_l2
 
-    # Convert standardized weights back to raw feature-unit scale
-    raw_w = [w[j] / stds[j] for j in range(n_feat)]
-    raw_b0 = b0 - sum(raw_w[j] * means[j] for j in range(n_feat))
+    raw_b0, raw_w = _fit_l2_logistic(x_tr, y_tr, prod_cols, l2=best_l2)
+    acc, auc, brier, ece = _eval_logistic(x_te, y_te, prod_cols, raw_b0, raw_w)
 
-    # Strict out-of-sample holdout evaluation
-    preds = [_sigmoid(raw_b0 + sum(raw_w[j] * r[j] for j in range(n_feat))) for r in x_te]
-    acc = sum(1 for p, y in zip(preds, y_te) if (p >= 0.5) == (y >= 0.5)) / len(y_te)
-    brier = sum((p - y) ** 2 for p, y in zip(preds, y_te)) / len(y_te)
     base_rate = sum(y_tr) / len(y_tr)
+    base_acc = sum(1 for y in y_te if (base_rate >= 0.5) == (y >= 0.5)) / len(y_te)
     base_brier = sum((base_rate - y) ** 2 for y in y_te) / len(y_te)
-    auc = _roc_auc(y_te, preds)
 
-    return {
-        "method": "Chronological L2-Regularized Logistic Regression (Strict Causal Split)",
+    # 4-Stage Strictly Causal Ablation Study on identical 308-game future holdout
+    ablation_specs = [
+        ("Team WR + Side (v1 Prior)", [1, 2]),
+        ("+ Causal Elo & Decayed 14m Macro", [0, 2, 3]),
+        ("+ Full Draft (EB + Mastery + Syn + Lane Counter)", prod_cols),
+    ]
+    ablation = [
+        {
+            "stage": "Blue-Side Base Rate",
+            "accuracyPct": round(100.0 * base_acc, 1),
+            "auc": 0.500,
+            "brier": round(base_brier, 4),
+        }
+    ]
+    for label, cols in ablation_specs:
+        ab0, aw = _fit_l2_logistic(x_tr, y_tr, cols, l2=best_l2)
+        a_acc, a_auc, a_brier, _ = _eval_logistic(x_te, y_te, cols, ab0, aw)
+        ablation.append(
+            {
+                "stage": label,
+                "accuracyPct": round(100.0 * a_acc, 1),
+                "auc": round(a_auc, 3),
+                "brier": round(a_brier, 4),
+            }
+        )
+
+    pro_alignment = {
+        "evaluatedPicks": align_total,
+        "metaTop5RecallPct": round(100.0 * align_meta_top5 / max(1, align_total), 1),
+        "engineTop5RecallPct": round(100.0 * align_eng_top5 / max(1, align_total), 1),
+        "metaTop10RecallPct": round(100.0 * align_meta_top10 / max(1, align_total), 1),
+        "engineTop10RecallPct": round(100.0 * align_eng_top10 / max(1, align_total), 1),
+        "metaMrr": round(align_meta_rr / max(1, align_total), 3),
+        "engineMrr": round(align_eng_rr / max(1, align_total), 3),
+        "g3PlusPicks": g3p_total,
+        "g3PlusMetaTop5Pct": round(100.0 * g3p_meta_top5 / max(1, g3p_total), 1),
+        "g3PlusEngineTop5Pct": round(100.0 * g3p_eng_top5 / max(1, g3p_total), 1),
+    }
+
+    summary = {
+        "method": f"Chronological Causal Elo + L2 Logistic Regression (L2={best_l2})",
         "trainGames": len(x_tr),
         "holdoutGames": len(x_te),
         "holdoutAccuracyPct": round(100.0 * acc, 1),
         "holdoutAuc": round(auc, 3),
         "holdoutBrier": round(brier, 4),
         "baselineBrier": round(base_brier, 4),
+        "holdoutEce": round(ece, 4),
         "weights": {
             "intercept": round(raw_b0, 4),
-            "teamPrior": round(raw_w[0], 4),
+            "eloDiff": round(raw_w[0], 4),
+            "teamPrior": 0.0,
             "sidePrior": round(raw_w[1], 4),
             "earlyMacro": round(raw_w[2], 4),
             "champStrength": round(raw_w[3], 4),
@@ -276,7 +635,10 @@ def calibrate_draft_win_model(games: list[ParsedGame]) -> dict[str, Any]:
             "synergy": round(raw_w[5], 4),
             "counter": round(raw_w[6], 4),
         },
+        "ablation": ablation,
+        "proAlignment": pro_alignment,
     }
+    return summary, final_elo_map, final_ewma_gd14
 
 
 def recency_weight(scheduled_start: str) -> float:
@@ -576,6 +938,9 @@ def build_aggregate_bundle(games: list[ParsedGame]) -> dict[str, Any]:
             }
         )
 
+    # Run strictly causal Elo + L2 logistic calibration & Pro-Pick Alignment backtest
+    draft_model, team_elo_map, team_ewma_gd14 = calibrate_draft_win_model(games, resolved_roles_by_game)
+
     # 3. Team & Player Fearless Pools + Early-14m Macro Profiles
     team_meta: dict[str, dict[str, Any]] = {}
     team_games_list: dict[str, list[ParsedGame]] = defaultdict(list)
@@ -608,11 +973,11 @@ def build_aggregate_bundle(games: list[ParsedGame]) -> dict[str, Any]:
         blue_w = sum(1 for g in blue_g if g.winner_team_id == tid)
         red_w = sum(1 for g in red_g if g.winner_team_id == tid)
 
-        # Infer active 5-man roster from the team's most recent 2026 (or overall) games
-        recent_games = tgames[-12:]
+        # Infer active 5-man roster from the team's most recent games, skipping Riot stage test accounts (e.g. 'LECTest1')
+        recent_games = tgames[-16:]
         role_player_recency: dict[str, Counter[str]] = defaultdict(Counter)
         for idx, g in enumerate(recent_games):
-            w = 1.0 + idx * 0.35
+            w = 1.0 + idx * 0.30
             rmap = resolved_roles_by_game[g.game_id]
             for p in g.players:
                 if p.team_id == tid:
@@ -622,11 +987,15 @@ def build_aggregate_bundle(games: list[ParsedGame]) -> dict[str, Any]:
         active_roster: dict[str, str] = {}
         used_pids: set[str] = set()
         for role in ROLES:
-            for pid, _ in role_player_recency[role].most_common():
-                if pid not in used_pids:
-                    active_roster[role] = pid
-                    used_pids.add(pid)
-                    break
+            candidates = [pid for pid, _ in role_player_recency[role].most_common() if pid not in used_pids]
+            real_candidates = [
+                pid for pid in candidates
+                if not _is_placeholder_player(player_latest_name.get(pid, ("", pid))[1])
+            ]
+            chosen = real_candidates[0] if real_candidates else (candidates[0] if candidates else None)
+            if chosen:
+                active_roster[role] = chosen
+                used_pids.add(chosen)
 
         # Build player champion pools across ALL games that player played (even on prior splits)
         player_champ_stats: dict[str, dict[str, dict[str, float]]] = defaultdict(
@@ -772,6 +1141,7 @@ def build_aggregate_bundle(games: list[ParsedGame]) -> dict[str, Any]:
                 "games": n_g,
                 "wins": wins,
                 "winRate": round(100.0 * wins / n_g, 1),
+                "elo": team_elo_map.get(tid, 1500.0),
                 "blueWinRate": round(100.0 * blue_w / max(1, len(blue_g)), 1),
                 "redWinRate": round(100.0 * red_w / max(1, len(red_g)), 1),
                 "roster": roster_list,
@@ -790,6 +1160,7 @@ def build_aggregate_bundle(games: list[ParsedGame]) -> dict[str, Any]:
                 "earlyMacro": {
                     "sampleGames": m_n,
                     "avgGoldDiff14m": int(round(sum(gd14_vals) / len(gd14_vals))) if gd14_vals else 0,
+                    "ewmaGoldDiff14m": int(round(team_ewma_gd14.get(tid, 0.0))),
                     "firstBloodPct": round(100.0 * fb_cnt / max(1, m_n), 1),
                     "avgVoidGrubs": round(grubs_sum / max(1, m_n), 2),
                     "firstVoidGrubPct": round(100.0 * first_grub_cnt / max(1, m_n), 1),
@@ -853,8 +1224,6 @@ def build_aggregate_bundle(games: list[ParsedGame]) -> dict[str, Any]:
                     "coachNote": note,
                 }
             )
-
-    draft_model = calibrate_draft_win_model(games)
 
     meta_summary = {
         "project": "C9 ChronoDraft",

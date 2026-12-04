@@ -12,6 +12,7 @@ import {
   RecommendationReason,
   Role,
   RolePoolCliffStatus,
+  SnakePairPreview,
   TeamData,
   TwoPlyReplyPreview,
 } from "../types";
@@ -45,14 +46,15 @@ export const PRO_DRAFT_SEQUENCE: DraftSlotDef[] = [
 ];
 
 export const DEFAULT_DRAFT_MODEL_WEIGHTS: DraftModelWeights = {
-  intercept: 0.028,
-  teamPrior: 0.026,
-  sidePrior: 0.012,
-  earlyMacro: 0.032,
-  champStrength: 0.014,
-  mastery: 0.015,
-  synergy: 0.004,
-  counter: 0.007,
+  intercept: 0.0729,
+  eloDiff: 0.3194,
+  teamPrior: 0.0,
+  sidePrior: 0.0122,
+  earlyMacro: 0.0552,
+  champStrength: 0.0147,
+  mastery: 0.0071,
+  synergy: 0.0005,
+  counter: 0.0006,
 };
 
 /** Under Hard Fearless Draft, every champion picked by EITHER team in prior games is permanently locked out. */
@@ -238,23 +240,69 @@ export function computeCompProfile(
   };
 }
 
-/** Expected number of future games remaining in a Bo3/Bo5 series from the current gameNumber. */
-export function expectedFutureGames(gameNumber: number, seriesFormat: "Bo3" | "Bo5"): number {
-  const maxGames = seriesFormat === "Bo5" ? 5 : 3;
-  const remMax = Math.max(0, maxGames - gameNumber);
-  if (remMax === 0) return 0;
-  if (seriesFormat === "Bo5") {
-    const table: Record<number, number> = { 1: 2.75, 2: 1.95, 3: 1.15, 4: 0.5, 5: 0.0 };
-    return table[gameNumber] ?? remMax * 0.65;
+/** Computes current series score from completed games (handles side swaps cleanly). */
+export function computeSeriesScore(
+  completedGames: CompletedGameRecord[],
+  blueTeamId: string,
+  redTeamId: string
+): { blueWins: number; redWins: number } {
+  let blueWins = 0;
+  let redWins = 0;
+  for (const g of completedGames) {
+    if (!g.winnerSide) continue;
+    const winnerTeamId = g.winnerSide === "blue" ? g.blueTeamId : g.redTeamId;
+    if (winnerTeamId === blueTeamId) blueWins++;
+    else if (winnerTeamId === redTeamId) redWins++;
   }
-  const bo3Table: Record<number, number> = { 1: 1.45, 2: 0.5, 3: 0.0 };
-  return bo3Table[gameNumber] ?? remMax * 0.6;
+  return { blueWins, redWins };
+}
+
+/**
+ * Exact Markov Expected Remaining Games AFTER the active map completes,
+ * conditioned on series format (Bo3/Bo5) and current series score (wA, wB).
+ * Example (Bo5 Game 3): 1-1 tied -> E[rem] = 1.50g (G4 guaranteed + 50% G5);
+ *                       2-0 match point -> E[rem] = 0.75g (50% sweep, 2× less regret).
+ */
+export function expectedFutureGames(
+  gameNumber: number,
+  seriesFormat: "Bo3" | "Bo5",
+  blueWins?: number,
+  redWins?: number
+): number {
+  const target = seriesFormat === "Bo5" ? 3 : 2;
+  const maxGames = seriesFormat === "Bo5" ? 5 : 3;
+  if (gameNumber >= maxGames) return 0;
+
+  let wA = blueWins;
+  let wB = redWins;
+  if (wA === undefined || wB === undefined || wA + wB === 0) {
+    // If no winners were recorded yet for prior completed maps, assume balanced split
+    const played = Math.max(0, gameNumber - 1);
+    wA = Math.min(target - 1, Math.ceil(played / 2));
+    wB = Math.min(target - 1, played - wA);
+  }
+  if (wA >= target || wB >= target) return 0;
+
+  // Recursive Markov expectation of remaining maps FROM state (a, b) including the map being played
+  const memo = new Map<string, number>();
+  const remFrom = (a: number, b: number): number => {
+    if (a >= target || b >= target) return 0;
+    const key = `${a}-${b}`;
+    const hit = memo.get(key);
+    if (hit !== undefined) return hit;
+    const val = 1 + 0.5 * remFrom(a + 1, b) + 0.5 * remFrom(a, b + 1);
+    memo.set(key, val);
+    return val;
+  };
+
+  // Future maps strictly AFTER the current map finishes
+  return Math.max(0, round1((remFrom(wA, wB) - 1) * 10) / 10);
 }
 
 /**
  * Calibrated Live Draft Win-Probability Engine.
- * Uses chronological out-of-sample L2 logistic weights fitted on 1,697 GRID pro games,
- * smoothly scaling draft signals as picks lock in (0 -> 10) and decomposing exact % drivers.
+ * Uses chronological out-of-sample Causal Elo + L2 logistic weights fitted on 1,697 GRID pro games,
+ * matching training features 1-to-1 (zero train-serve skew) and decomposing exact % drivers.
  */
 export function predictDraftWinProb(params: {
   blueTeam: TeamData;
@@ -269,18 +317,29 @@ export function predictDraftWinProb(params: {
   const blueRoles = solveOptimalRoles(bluePicks, blueTeam, champById);
   const redRoles = solveOptimalRoles(redPicks, redTeam, champById);
 
-  // Team & Side Priors (Empirical Bayes shrunk toward 50% / 52% Blue / 48% Red)
+  // Team Causal Elo Prior (fallback to Empirical Bayes win-rate diff if elo absent on synthetic mocks)
   const ebRate = (w: number, n: number, p0: number, k: number) => (w + p0 * k) / (n + k);
   const bTeamEb = 100 * ebRate(blueTeam.wins, blueTeam.games, 0.5, 10);
   const rTeamEb = 100 * ebRate(redTeam.wins, redTeam.games, 0.5, 10);
   const teamPriorDiff = bTeamEb - rTeamEb;
+  const hasElo = typeof blueTeam.elo === "number" && typeof redTeam.elo === "number" && (weights.eloDiff ?? 0) > 0;
+  const eloDiff = hasElo ? ((blueTeam.elo as number) - (redTeam.elo as number)) / 100 : 0;
 
   const bSideEb = 100 * ebRate((blueTeam.blueWinRate / 100) * (blueTeam.games * 0.5), blueTeam.games * 0.5, 0.52, 12);
   const rSideEb = 100 * ebRate((redTeam.redWinRate / 100) * (redTeam.games * 0.5), redTeam.games * 0.5, 0.48, 12);
   const sidePriorDiff = bSideEb - rSideEb;
 
-  const bGd14 = (blueTeam.earlyMacro.avgGoldDiff14m * blueTeam.earlyMacro.sampleGames) / (blueTeam.earlyMacro.sampleGames + 6);
-  const rGd14 = (redTeam.earlyMacro.avgGoldDiff14m * redTeam.earlyMacro.sampleGames) / (redTeam.earlyMacro.sampleGames + 6);
+  // Match causal EWMA 14m Gold Diff feature 1-to-1 with training
+  const bGd14 =
+    typeof blueTeam.earlyMacro.ewmaGoldDiff14m === "number"
+      ? blueTeam.earlyMacro.ewmaGoldDiff14m
+      : (blueTeam.earlyMacro.avgGoldDiff14m * blueTeam.earlyMacro.sampleGames) /
+        (blueTeam.earlyMacro.sampleGames + 5);
+  const rGd14 =
+    typeof redTeam.earlyMacro.ewmaGoldDiff14m === "number"
+      ? redTeam.earlyMacro.ewmaGoldDiff14m
+      : (redTeam.earlyMacro.avgGoldDiff14m * redTeam.earlyMacro.sampleGames) /
+        (redTeam.earlyMacro.sampleGames + 5);
   const earlyMacroDiff = (bGd14 - rGd14) / 100;
 
   // Draft Champion Strength (mean EB WR diff, zero when empty)
@@ -318,7 +377,7 @@ export function predictDraftWinProb(params: {
   };
   const masteryDiff = avgMasteryDelta(bluePicks, blueTeam, blueRoles) - avgMasteryDelta(redPicks, redTeam, redRoles);
 
-  // Pairwise Synergy Diff
+  // Pairwise Synergy Diff (matches training /sqrt(pairs) scaling)
   const teamSynergy = (picks: string[]) => {
     let s = 0;
     let pairs = 0;
@@ -337,7 +396,7 @@ export function predictDraftWinProb(params: {
   };
   const synergyDiff = teamSynergy(bluePicks) - teamSynergy(redPicks);
 
-  // Cross-Team Counter Diff (upweight same-lane counters)
+  // Role-Aware Cross-Team Counter Diff (matches training 1.45x same-lane & /sqrt(hits) scaling)
   let counterSum = 0;
   let counterHits = 0;
   for (const bId of bluePicks) {
@@ -374,21 +433,22 @@ export function predictDraftWinProb(params: {
   const draftProgress = Math.min(1, (bluePicks.length + redPicks.length) / 10);
   const draftScale = 0.55 + 0.45 * draftProgress;
 
-  const wTeam = weights.teamPrior;
+  const wElo = weights.eloDiff ?? 0.3194;
+  const wTeam = weights.teamPrior > 0 ? weights.teamPrior : 0.022;
   const wSide = weights.sidePrior;
-  const wEarly = weights.earlyMacro ?? 0.032;
+  const wEarly = weights.earlyMacro ?? 0.0552;
   const wChamp = weights.champStrength * draftScale;
   const wMast = weights.mastery * draftScale;
-  const wSyn = Math.max(weights.synergy, 0.012) * draftScale;
-  const wCnt = Math.max(weights.counter, 0.016) * draftScale;
+  const wSyn = Math.max(weights.synergy, 0.01) * draftScale;
+  const wCnt = Math.max(weights.counter, 0.014) * draftScale;
 
-  const zTeam = wTeam * teamPriorDiff + wEarly * earlyMacroDiff;
+  const zTeam = (hasElo ? wElo * eloDiff : wTeam * teamPriorDiff) + wEarly * earlyMacroDiff;
   const zSide = weights.intercept + wSide * sidePriorDiff;
   const zChamp = wChamp * champStrengthDiff;
   const zMast = wMast * masteryDiff;
   const zSyn = wSyn * synergyDiff;
   const zCnt = wCnt * counterDiff;
-  const zComp = 0.06 * compBalanceDiff * draftProgress;
+  const zComp = 0.055 * compBalanceDiff * draftProgress;
 
   const totalLogit = zTeam + zSide + zChamp + zMast + zSyn + zCnt + zComp;
   const clampedProb = Math.min(0.88, Math.max(0.12, 1 / (1 + Math.exp(-totalLogit))));
@@ -413,18 +473,20 @@ export function predictDraftWinProb(params: {
   };
 }
 
-/** Continuous Convex Hard Fearless Series Regret (marginal replacement drop × scarcity curve). */
+/** Continuous Convex Hard Fearless Series Regret (marginal replacement drop × Markov score-aware scarcity curve). */
 function computeSeriesRegret(params: {
   champ: ChampionData;
   targetRole: Role;
   slotStep: number;
   gameNumber: number;
   seriesFormat: "Bo3" | "Bo5";
+  blueWins: number;
+  redWins: number;
   ownCliff: RolePoolCliffStatus | undefined;
   poolEntry: { id: string; mastery: number; games: number } | undefined;
 }): { cost: number; reason?: RecommendationReason } {
-  const { champ, targetRole, slotStep, gameNumber, seriesFormat, ownCliff, poolEntry } = params;
-  const expFuture = expectedFutureGames(gameNumber, seriesFormat);
+  const { champ, targetRole, slotStep, gameNumber, seriesFormat, blueWins, redWins, ownCliff, poolEntry } = params;
+  const expFuture = expectedFutureGames(gameNumber, seriesFormat, blueWins, redWins);
 
   // G3+ Hard Fearless Spike Reward: deploying high-fearlessDepth pocket picks in Games 3–5
   if (gameNumber >= 3 && champ.fearlessDepth >= 1.25) {
@@ -532,6 +594,7 @@ function evaluateOnePlyCandidates(params: {
   const ownCliffMap = new Map(ownCliffs.map((c) => [c.role, c]));
   const enemyCliffMap = new Map(enemyCliffs.map((c) => [c.role, c]));
   const ownComp = computeCompProfile(ownPicks, champById);
+  const { blueWins, redWins } = computeSeriesScore(completedGames, blueTeam.id, redTeam.id);
 
   const out: OnePlyCandidate[] = [];
 
@@ -652,13 +715,15 @@ function evaluateOnePlyCandidates(params: {
           }
         }
 
-        // 6. Continuous Convex Hard Fearless Series Regret
+        // 6. Continuous Convex Hard Fearless Series Regret (Score-Aware Markov Horizon)
         const regret = computeSeriesRegret({
           champ,
           targetRole,
           slotStep: slot.step,
           gameNumber,
           seriesFormat,
+          blueWins,
+          redWins,
           ownCliff: ownCliffMap.get(targetRole),
           poolEntry,
         });
@@ -842,12 +907,19 @@ export function recommendDraftOptions(params: {
 
   const shortlist = onePly.slice(0, Math.max(limit + 8, 14));
   const nextOppSlot = findNextOpponentPickSlot(slot.step, slot.side);
+  const immediateNextSlot = PRO_DRAFT_SEQUENCE.find((s) => s.step === slot.step + 1) ?? null;
+  const isSnakeDoublePickLead =
+    slot.type === "pick" &&
+    immediateNextSlot !== null &&
+    immediateNextSlot.type === "pick" &&
+    immediateNextSlot.side === slot.side;
 
   // Baseline opponent best-response utility before our move
+  let baseOppCands: OnePlyCandidate[] = [];
   let baseOppTop: OnePlyCandidate | null = null;
   let oppShortlistPool: ChampionData[] = [];
   if (nextOppSlot) {
-    const baseOppCands = evaluateOnePlyCandidates({
+    baseOppCands = evaluateOnePlyCandidates({
       slot: nextOppSlot,
       gameNumber,
       seriesFormat,
@@ -883,13 +955,39 @@ export function recommendDraftOptions(params: {
   });
   const baseSideWp = slot.side === "blue" ? baseWp.blueWinProb : baseWp.redWinProb;
 
+  // Softmax-weighted expected Win Prob for acting side given opponent's Top-5 likely next picks
+  const expectedSideWpVsOppReplies = (oppTopK: OnePlyCandidate[]): number => {
+    const top = oppTopK.slice(0, 5);
+    if (top.length === 0) return baseSideWp;
+    const maxS = top[0].baseScore;
+    const temp = 8.0;
+    const exps = top.map((c) => Math.exp((c.baseScore - maxS) / temp));
+    const sumExp = exps.reduce((a, b) => a + b, 0) || 1;
+    let weightedWp = 0;
+    for (let i = 0; i < top.length; i++) {
+      const oppCid = top[i].champion.id;
+      const wpRes = predictDraftWinProb({
+        blueTeam,
+        redTeam,
+        bluePicks: slot.side === "red" ? [...bluePicksBase, oppCid] : bluePicksBase,
+        redPicks: slot.side === "blue" ? [...redPicksBase, oppCid] : redPicksBase,
+        champById,
+        weights: modelWeights,
+      });
+      const sideWp = slot.side === "blue" ? wpRes.blueWinProb : wpRes.redWinProb;
+      weightedWp += (exps[i] / sumExp) * sideWp;
+    }
+    return weightedWp;
+  };
+  const baseExpectedWpVsOpp = slot.type === "ban" ? expectedSideWpVsOppReplies(baseOppCands) : baseSideWp;
+
   const finalRecs: DraftRecommendation[] = shortlist.map((cand) => {
     const simActions: DraftAction[] = [
       ...currentActions,
       { step: slot.step, side: slot.side, type: slot.type, championId: cand.champion.id },
     ];
 
-    // Calibrated Win-Probability Delta for picks (and denied-threat WP delta for bans)
+    // Calibrated Win-Probability Delta for picks (and Softmax counterfactual WP saved for ALL bans)
     let winProbDelta = 0;
     if (slot.type === "pick") {
       const nextWp = predictDraftWinProb({
@@ -902,6 +1000,38 @@ export function recommendDraftOptions(params: {
       });
       const nextSideWp = slot.side === "blue" ? nextWp.blueWinProb : nextWp.redWinProb;
       winProbDelta = round1(nextSideWp - baseSideWp);
+    }
+
+    // Snake Double-Pick Combo Lookahead on R1 (step 8), B2 (step 10), B4 (step 18)
+    let comboPair: SnakePairPreview | undefined;
+    if (isSnakeDoublePickLead) {
+      let bestPartner: OnePlyCandidate | null = null;
+      let bestPairEv = -Infinity;
+      let bestPairSyn = 0;
+      for (const partner of shortlist.slice(0, 8)) {
+        if (partner.champion.id === cand.champion.id) continue;
+        if (partner.targetRole === cand.targetRole) continue;
+        const synHit = cand.champion.synergies.find((s) => s.id === partner.champion.id);
+        const synBonus = synHit ? synHit.lift : 0;
+        const pairEv = partner.baseScore + synBonus * 1.4;
+        if (pairEv > bestPairEv) {
+          bestPairEv = pairEv;
+          bestPartner = partner;
+          bestPairSyn = round1(synBonus);
+        }
+      }
+      if (bestPartner) {
+        comboPair = {
+          championId: bestPartner.champion.id,
+          championName: bestPartner.champion.name,
+          role: bestPartner.targetRole,
+          pairSynergy: bestPairSyn,
+          summary:
+            bestPairSyn >= 1.2
+              ? `Snake Pair → +${bestPartner.champion.name} (${bestPartner.targetRole} · +${bestPairSyn}% syn)`
+              : `Snake Pair → +${bestPartner.champion.name} (${bestPartner.targetRole})`,
+        };
+      }
     }
 
     // Ply 2: Adversarial Opponent Best-Response Simulation
@@ -985,28 +1115,38 @@ export function recommendDraftOptions(params: {
               kind: "pinch",
             });
           }
-          // Estimate WP saved by denying opponent's counterfactual pick
-          if (cand.champion.id === baseOppTop.champion.id) {
-            const enemyWouldWp = predictDraftWinProb({
-              blueTeam,
-              redTeam,
-              bluePicks: slot.side === "red" ? [...bluePicksBase, cand.champion.id] : bluePicksBase,
-              redPicks: slot.side === "blue" ? [...redPicksBase, cand.champion.id] : redPicksBase,
-              champById,
-              weights: modelWeights,
-            });
-            const enemyReplyWp = predictDraftWinProb({
-              blueTeam,
-              redTeam,
-              bluePicks: slot.side === "red" ? [...bluePicksBase, bestReply.champion.id] : bluePicksBase,
-              redPicks: slot.side === "blue" ? [...redPicksBase, bestReply.champion.id] : redPicksBase,
-              champById,
-              weights: modelWeights,
-            });
-            const sideIfUnbanned = slot.side === "blue" ? enemyWouldWp.blueWinProb : enemyWouldWp.redWinProb;
-            const sideIfBanned = slot.side === "blue" ? enemyReplyWp.blueWinProb : enemyReplyWp.redWinProb;
-            winProbDelta = round1(Math.max(0, sideIfBanned - sideIfUnbanned));
-          }
+          // Counterfactual Softmax + Role-VORP WP protection across opponent replies (covers all threatening bans)
+          const afterExpectedWp = expectedSideWpVsOppReplies(oppAfter);
+          const softmaxGain = Math.max(0, afterExpectedWp - baseExpectedWpVsOpp);
+          const roleAlt =
+            oppAfter.find((o) => o.targetRole === cand.targetRole) ??
+            oppAfter[Math.min(oppAfter.length - 1, 2)] ??
+            bestReply;
+          const enemyThreatWp = predictDraftWinProb({
+            blueTeam,
+            redTeam,
+            bluePicks: slot.side === "red" ? [...bluePicksBase, cand.champion.id] : bluePicksBase,
+            redPicks: slot.side === "blue" ? [...redPicksBase, cand.champion.id] : redPicksBase,
+            champById,
+            weights: modelWeights,
+          });
+          const enemyFallbackWp = predictDraftWinProb({
+            blueTeam,
+            redTeam,
+            bluePicks: slot.side === "red" ? [...bluePicksBase, roleAlt.champion.id] : bluePicksBase,
+            redPicks: slot.side === "blue" ? [...redPicksBase, roleAlt.champion.id] : redPicksBase,
+            champById,
+            weights: modelWeights,
+          });
+          const sideIfEnemyGotIt = slot.side === "blue" ? enemyThreatWp.blueWinProb : enemyThreatWp.redWinProb;
+          const sideIfEnemyReplaced = slot.side === "blue" ? enemyFallbackWp.blueWinProb : enemyFallbackWp.redWinProb;
+          // Probability opponent targets this champion in the active draft window (scaled by threat & pinch)
+          const oppMatch = baseOppCands.find((o) => o.champion.id === cand.champion.id);
+          const pickWeight = oppMatch
+            ? Math.min(0.85, Math.max(0.2, Math.exp((oppMatch.baseScore - baseOppTop.baseScore) / 14)))
+            : 0.25;
+          const vorpGain = Math.max(0, sideIfEnemyReplaced - sideIfEnemyGotIt) * pickWeight;
+          winProbDelta = round1(Math.max(softmaxGain, vorpGain));
         }
       }
     }
@@ -1027,6 +1167,7 @@ export function recommendDraftOptions(params: {
         futureFlexCost: cand.futureFlexCost,
       },
       predictedReply,
+      comboPair,
       reasons: reasons.slice(0, 3),
     };
   });

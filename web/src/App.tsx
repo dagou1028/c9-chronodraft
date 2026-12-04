@@ -27,7 +27,9 @@ import {
   PRO_DRAFT_SEQUENCE,
   buildEarlyGameplan,
   computeCompProfile,
+  computeSeriesScore,
   evaluateTeamPoolCliffs,
+  expectedFutureGames,
   exportSeriesBriefMarkdown,
   getHardFearlessBurnedSet,
   getUnavailableChampionIds,
@@ -347,6 +349,14 @@ export const App: React.FC = () => {
   }
 
   const radarTeam = radarTeamSide === "red" ? redTeam : blueTeam;
+  const seriesScore = computeSeriesScore(completedGames, blueTeam.id, redTeam.id);
+  const expRemGames = expectedFutureGames(gameNumber, seriesFormat, seriesScore.blueWins, seriesScore.redWins);
+
+  const handleToggleCompletedWinner = (gNum: number) => {
+    setCompletedGames((prev) =>
+      prev.map((g) => (g.gameNumber === gNum ? { ...g, winnerSide: g.winnerSide === "blue" ? "red" : "blue" } : g))
+    );
+  };
 
   return (
     <div className={`app-shell ${stageMode ? "stage-mode-shell" : ""}`}>
@@ -435,7 +445,13 @@ export const App: React.FC = () => {
                 ? "current"
                 : "";
             return (
-              <div key={gNum} className={`game-pill ${cls}`}>
+              <div
+                key={gNum}
+                className={`game-pill ${cls}`}
+                style={done ? { cursor: "pointer" } : undefined}
+                title={done ? "Click to toggle game winner & update Markov Bo5 regret horizon" : undefined}
+                onClick={done ? () => handleToggleCompletedWinner(gNum) : undefined}
+              >
                 <span>G{gNum}</span>
                 {done ? (
                   <span className="mono" style={{ fontSize: 10 }}>
@@ -456,6 +472,16 @@ export const App: React.FC = () => {
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <span
+            className="mono"
+            style={{ fontSize: 11, color: "var(--ink-secondary)", padding: "3px 8px", border: "1px solid var(--border-subtle)", borderRadius: 6 }}
+            title="Markov Score-Aware Expected Remaining Games after this map completes"
+          >
+            Score{" "}
+            <strong style={{ color: "var(--c9-blue)" }}>{seriesScore.blueWins}</strong>–
+            <strong style={{ color: "var(--red-side)" }}>{seriesScore.redWins}</strong> · E[rem]=
+            <strong>{expRemGames.toFixed(2)}g</strong>
+          </span>
           <button className="vault-chip" onClick={() => setShowVault((v) => !v)}>
             <Lock size={13} color="#f5a623" />
             <span className="mono">
@@ -605,13 +631,37 @@ export const App: React.FC = () => {
               <div className="winprob-top mono">
                 <span style={{ color: "var(--c9-blue)", fontWeight: 700 }}>
                   {blueTeam.name} {winProb.blueWinProb.toFixed(1)}%
+                  {!stageMode && blueTeam.elo ? (
+                    <span style={{ fontWeight: 400, opacity: 0.72, marginLeft: 5, fontSize: 10 }}>
+                      (Elo {Math.round(blueTeam.elo)})
+                    </span>
+                  ) : null}
                 </span>
-                <span className="winprob-meta">
+                <span
+                  className="winprob-meta"
+                  title={
+                    meta.draftModel
+                      ? `${meta.draftModel.method} | Brier ${meta.draftModel.holdoutBrier} vs ${meta.draftModel.baselineBrier} baseline | ECE ${meta.draftModel.holdoutEce ?? 0}` +
+                        (meta.draftModel.proAlignment
+                          ? ` | Pro Pick Top-5 Recall: ${meta.draftModel.proAlignment.engineTop5RecallPct}% vs ${meta.draftModel.proAlignment.metaTop5RecallPct}% Meta (${meta.draftModel.proAlignment.g3PlusEngineTop5Pct}% in G3+)`
+                          : "")
+                      : undefined
+                  }
+                >
                   {meta.draftModel
-                    ? `L2 LOGISTIC · ${meta.draftModel.holdoutGames}g OOS AUC ${meta.draftModel.holdoutAuc.toFixed(3)} · ${meta.draftModel.holdoutAccuracyPct}% ACC`
+                    ? stageMode
+                      ? `ELO + L2 · OOS AUC ${meta.draftModel.holdoutAuc.toFixed(3)} · ${meta.draftModel.holdoutAccuracyPct}% ACC`
+                      : `ELO + L2 · ${meta.draftModel.holdoutGames}g OOS AUC ${meta.draftModel.holdoutAuc.toFixed(3)} · ${meta.draftModel.holdoutAccuracyPct}% ACC${
+                          meta.draftModel.proAlignment ? ` · ${meta.draftModel.proAlignment.g3PlusEngineTop5Pct}% G3+ TOP-5` : ""
+                        }`
                     : "CALIBRATED DRAFT WIN PROB"}
                 </span>
                 <span style={{ color: "var(--red-side)", fontWeight: 700 }}>
+                  {!stageMode && redTeam.elo ? (
+                    <span style={{ fontWeight: 400, opacity: 0.72, marginRight: 5, fontSize: 10 }}>
+                      (Elo {Math.round(redTeam.elo)})
+                    </span>
+                  ) : null}
                   {winProb.redWinProb.toFixed(1)}% {redTeam.name}
                 </span>
               </div>
@@ -622,7 +672,7 @@ export const App: React.FC = () => {
               {!stageMode && (
                 <div className="winprob-drivers mono">
                   <span>
-                    Team/Macro:{" "}
+                    Elo/Macro:{" "}
                     <strong style={{ color: winProb.drivers.teamPrior >= 0 ? "var(--c9-blue)" : "var(--red-side)" }}>
                       {winProb.drivers.teamPrior >= 0 ? "+" : ""}
                       {winProb.drivers.teamPrior}%
@@ -753,7 +803,14 @@ export const App: React.FC = () => {
                         </div>
 
                         {rec.predictedReply && !stageMode && (
-                          <div className="two-ply-line mono">↳ {rec.predictedReply.summary}</div>
+                          <div className="two-ply-line mono">
+                            ↳ {rec.predictedReply.summary}
+                            {rec.comboPair ? (
+                              <span style={{ color: "var(--emerald-ok)", marginLeft: 8 }}>
+                                · {rec.comboPair.summary}
+                              </span>
+                            ) : null}
+                          </div>
                         )}
 
                         <div className="reason-row">

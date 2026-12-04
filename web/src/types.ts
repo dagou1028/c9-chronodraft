@@ -6,6 +6,7 @@ export const ROLES: Role[] = ["TOP", "JUNGLE", "MID", "BOT", "SUPPORT"];
 
 export interface DraftModelWeights {
   intercept: number;
+  eloDiff?: number;
   teamPrior: number;
   sidePrior: number;
   earlyMacro?: number;
@@ -13,6 +14,26 @@ export interface DraftModelWeights {
   mastery: number;
   synergy: number;
   counter: number;
+}
+
+export interface DraftAblationStage {
+  stage: string;
+  accuracyPct: number;
+  auc: number;
+  brier: number;
+}
+
+export interface ProAlignmentSummary {
+  evaluatedPicks: number;
+  metaTop5RecallPct: number;
+  engineTop5RecallPct: number;
+  metaTop10RecallPct: number;
+  engineTop10RecallPct: number;
+  metaMrr: number;
+  engineMrr: number;
+  g3PlusPicks: number;
+  g3PlusMetaTop5Pct: number;
+  g3PlusEngineTop5Pct: number;
 }
 
 export interface DraftModelSummary {
@@ -23,7 +44,10 @@ export interface DraftModelSummary {
   holdoutAuc: number;
   holdoutBrier: number;
   baselineBrier: number;
+  holdoutEce?: number;
   weights: DraftModelWeights;
+  ablation?: DraftAblationStage[];
+  proAlignment?: ProAlignmentSummary;
 }
 
 export interface MetaSummary {
@@ -111,6 +135,7 @@ export type HeatBin = [number, number, number]; // [col, row, count]
 export interface EarlyMacroProfile {
   sampleGames: number;
   avgGoldDiff14m: number;
+  ewmaGoldDiff14m?: number;
   firstBloodPct: number;
   avgVoidGrubs: number;
   firstVoidGrubPct: number;
@@ -132,6 +157,7 @@ export interface TeamData {
   games: number;
   wins: number;
   winRate: number;
+  elo?: number;
   blueWinRate: number;
   redWinRate: number;
   roster: RosterMember[];
@@ -215,6 +241,14 @@ export interface TwoPlyReplyPreview {
   summary: string;
 }
 
+export interface SnakePairPreview {
+  championId: string;
+  championName: string;
+  role: Role;
+  pairSynergy: number;
+  summary: string;
+}
+
 export interface DraftRecommendation {
   champion: ChampionData;
   totalScore: number;
@@ -230,6 +264,7 @@ export interface DraftRecommendation {
     futureFlexCost: number;
   };
   predictedReply?: TwoPlyReplyPreview;
+  comboPair?: SnakePairPreview;
   reasons: RecommendationReason[];
 }
 
