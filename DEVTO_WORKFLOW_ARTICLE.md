@@ -14,19 +14,19 @@ When League of Legends adopted **Hard Fearless Draft** in Best-of-3 and Best-of-
 
 To build **C9 ChronoDraft**, I had to process **745 compressed GRID `.jsonl.zst` esports series** across LCS, LCK, LEC, and LTA (`2025–2026`), train a calibrated win-probability model with zero future leakage, and ship a `<8ms` client-side 2-Ply Minimax War Room on GitHub Pages—all while obeying a strict license redline forbidding raw GRID files from ever entering Git.
 
-Treating an AI coding assistant as a blind autocomplete box on raw esports telemetry fails fast. Here is the exact **contract-first PyCharm 2026.1.1 + JetBrains Air + Junie workflow**—and the **Before vs. After** quantitative evidence—that prevented silent data corruption at every layer.
+Treating an AI coding assistant as a blind autocomplete box on raw esports telemetry fails fast. Here is the exact **contract-first workflow—combining shared `.junie/guidelines.md` agent rules with PyCharm 2026.1.1 Run Configurations and Junie verification**—and the **Before vs. After** quantitative evidence that prevented silent data corruption at every layer.
 
 ---
 
 ## 1. Contract-First Guardrails: Why `.junie/guidelines.md` Came Before Code
 
-Before writing a single line of ETL or React UI, I codified the non-negotiable data and domain invariants inside [`.junie/guidelines.md`](.junie/guidelines.md) and wired three one-click Run Configurations under `.idea/runConfigurations/`:
+Before writing a single line of ETL or React UI, I codified the non-negotiable data and domain invariants inside [`.junie/guidelines.md`](https://github.com/dagou1028/c9-chronodraft/blob/main/.junie/guidelines.md) (paired with `AGENTS.md`) and wired three one-click Run Configurations under `.idea/runConfigurations/`:
 
 - `Build_LoL_Aggregates.xml` — 16-core streaming `.jsonl.zst` ETL + causal L2 model calibration
 - `Pytest_Suite.xml` — synthetic GRID edge-case & compliance unit tests (`tests/test_etl_and_compliance.py`)
 - `Verify_No_Data_Leak.xml` — pre-commit Git guardrail scanning tracked, staged, *and* untracked files (`scripts/verify_no_data_leak.py`)
 
-By giving **Junie** and **JetBrains Air** explicit invariants up front—instead of asking for generic "parse JSON esports files"—every generated function respected GRID's stream semantics from the first draft:
+By encoding explicit GRID stream invariants up front—for both AI coding agents during implementation and **Junie / PyCharm 2026.1.1** during IDE verification—every generated and reviewed function respected GRID's stream semantics from the start:
 
 ```markdown
 # Excerpt from .junie/guidelines.md
@@ -37,7 +37,9 @@ By giving **Junie** and **JetBrains Air** explicit invariants up front—instead
 - NEVER commit stl-hackathon-2026-grid-starter/, *.zst, *.jsonl, meta/*.csv, or *.duckdb.
 ```
 
-> **[INSERT PYCHARM SCREENSHOT 1: PyCharm 2026.1.1 showing `.idea/runConfigurations/` executing `Pytest_Suite` (7/7 passed) alongside `Verify_No_Data_Leak` (`[PASS] Checked 38 candidate/tracked files. Zero GRID data leaks.`)]**
+![PyCharm Pytest ETL and Analytics Suite with seven passing tests](https://raw.githubusercontent.com/dagou1028/c9-chronodraft/main/docs/screenshots/01_pycharm_run_configs_green.png)
+
+![PyCharm Verify Zero GRID Data Leak run configuration with a passing result](https://raw.githubusercontent.com/dagou1028/c9-chronodraft/main/docs/screenshots/01_pycharm_grid_leak_gate.png)
 
 ---
 
@@ -48,7 +50,7 @@ By giving **Junie** and **JetBrains Air** explicit invariants up front—instead
 Assuming `game.teams[0].players[0..4]` maps to `[TOP, JUNGLE, MID, BOT, SUPPORT]`. In real GRID feeds—such as LCS 2026 Playoffs series `3000374`—the Support player sits at index `0` and Top sits at index `3`, player names contain trailing whitespace (e.g., `"Loki "`), and an emergency Riot tournament-realm test account (`"LECTest1"`, `pid=123346`) even evicted G2 Esports's starter `BrokenBlade` during naive recency roster resolution!
 
 **After (3-Stage Telemetry Classifier + Placeholder Starter Guard in `etl/grid_parser.py` & `etl/analytics.py`):**  
-Working with Junie against inspected Cloud9 Kia and LEC feeds, `infer_team_roles()` classifies every player strictly from in-game telemetry (`neutralMinion` kills, `minion` kills, `visionScore`, and `0–9m` map coordinates from `player-completed-increaseLevel`), stabilized by cross-game player majority vote, while `_is_placeholder_player()` filters out tournament-realm test accounts (`LECTest1`) during active starter selection—restoring `BrokenBlade` (`32` unique champs, `22` comfort depth) on G2 Esports:
+Guided by our `.junie/guidelines.md` contract against inspected Cloud9 Kia and LEC feeds, `infer_team_roles()` classifies every player strictly from in-game telemetry (`neutralMinion` kills, `minion` kills, `visionScore`, and `0–9m` map coordinates from `player-completed-increaseLevel`), stabilized by cross-game player majority vote, while `_is_placeholder_player()` filters out tournament-realm test accounts (`LECTest1`) during active starter selection—restoring `BrokenBlade` (`32` unique champs, `22` comfort depth) on G2 Esports:
 
 1. **Jungle**: Highest `neutralMinion` kills (`230+` vs `0–5` for laners).
 2. **Support**: Lowest `minion` kills among the remaining four players, tie-broken by highest `visionScore`.
@@ -60,10 +62,10 @@ Every edge case—including a shuffled `[SUPPORT, BOT, JUNGLE, MID, TOP]` array,
 
 ### Trap 2: Abandoned Game Rollbacks, Multi-Session Resets & Invalid Tails
 **Before (Naive Prototype):**  
-Reading every `series-ended-game` or `game-state-tick` blindly without session boundary tracking. Across the 745 LoL `.jsonl.zst` files, remakes emit `series-!started-game`, multi-session series (like `2885343`) reset `sequenceNumber` on a second `grid-started-feed`, and 18 series end with `valid: false`. Naive aggregation yields inflated or phantom match counts instead of the true corpus count.
+Reading every `series-ended-game` or `game-state-tick` blindly without session boundary tracking. Across the `745` LoL `.jsonl.zst` files (`1,741` game rows in `meta/games.csv`: `1,697` `session_valid=True` and `44` `session_valid=False`), remakes emit `series-!started-game`, multi-session series (like `2885343`) reset `sequenceNumber` on a second `grid-started-feed`, and `18` LoL series include invalid sessions (`728` valid series, `1` multi-session overlap). Naive aggregation yields inflated or phantom match counts instead of the true corpus count.
 
 **After (`parse_envelopes()` in `etl/grid_parser.py`):**  
-`parse_envelopes()` splits every file into explicit `grid-started-feed` sessions, merges partial `seriesState` snapshots only against the latest `includesFullState: true` frame, discards rolled-back `!` targets, and enforces `session_valid`. Across all **745 `.jsonl.zst` series** streamed in parallel across 16 CPU cores (`~22–28s`, `0` errors), the parser converges to the exact **728 valid series / 1,697 validated games / 44 teams / 156 champions** verified in `meta_summary.json`—and `test_parse_envelopes_handles_rollback_multisession_and_invalid()` reproduces the rollback + invalid-tail pattern in `0.01s` without needing the 1.4 GB raw dataset on CI.
+`parse_envelopes()` splits every file into explicit `grid-started-feed` sessions, merges partial `seriesState` snapshots only against the latest `includesFullState: true` frame, discards rolled-back `!` targets, and enforces `session_valid`. Across all **745 `.jsonl.zst` series** streamed in parallel across 16 CPU cores (`29.5s`, `0` errors), the parser converges to the exact **728 valid series / 1,697 validated games / 44 teams / 156 champions** verified in `meta_summary.json`—and `test_parse_envelopes_handles_rollback_multisession_and_invalid()` reproduces the rollback + invalid-tail pattern in `0.01s` without needing the 1.4 GB raw dataset on CI.
 
 ---
 
@@ -92,7 +94,7 @@ To verify **recommendation fidelity** (not just outcome prediction), we also ran
 
 The fitted weights (`eloDiff: 0.3194`, `earlyMacro: 0.0552`, `champStrength: 0.0147`, `sidePrior: 0.0122`, `mastery: 0.0071`, `counter: 0.0006`, `synergy: 0.0005`) ship inside `web/public/data/meta_summary.json` (~1.4 KB) and power the live War Room's **Calibrated Win Probability Meter** and per-card `+X.X% WP` shift pills.
 
-> **[INSERT PYCHARM SCREENSHOT 2: Junie / JetBrains Air session in PyCharm reading `.junie/guidelines.md` while verifying `calibrate_draft_win_model` and `fearlessEngine.ts` unit tests]**
+<!-- Junie session screenshot pending. -->
 
 ---
 
@@ -120,7 +122,7 @@ cd web && npm test && npm run build    # 10 passed in 23ms · vite build -> GitH
 
 Even if a developer accidentally drops a `.zst`, `.jsonl`, `meta/*.csv`, `.sqlite`, `.parquet`, or `.duckdb` file into the working tree without staging it, `verify_no_data_leak.py` inspects `git ls-files`, `git diff --cached`, and `git ls-files --others --exclude-standard` and aborts the build before any commit or Pages deployment can succeed.
 
-> **[INSERT PYCHARM SCREENSHOT 3: Side-by-side view of PyCharm terminal showing `verify_no_data_leak.py` + `pytest` + `Vitest` all green next to the live `C9 ChronoDraft` War Room in Stage Mode]**
+![Side-by-side screenshots of the passing verification log open in PyCharm and the live ChronoDraft War Room in Chrome with Stage Mode on](https://raw.githubusercontent.com/dagou1028/c9-chronodraft/main/docs/screenshots/03_pycharm_and_live_warroom.png)
 
 ---
 

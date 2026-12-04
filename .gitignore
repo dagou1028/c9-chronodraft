@@ -26,11 +26,15 @@ web/dist/
 web/.vite/
 *.local
 
-# IDE (keep shared run configurations/codeStyle if desired, ignore personal workspace)
+# IDE (keep shared runConfigurations, ignore local machine workspace/module files)
 .idea/workspace.xml
 .idea/usage.statistics.xml
 .idea/shelf/
 .idea/tasks.xml
 .idea/datasources.local.xml
+.idea/*.iml
+.idea/modules.xml
+.idea/vcs.xml
+.idea/inspectionProfiles/
 .DS_Store
 Thumbs.db

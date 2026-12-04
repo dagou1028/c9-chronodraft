@@ -4,17 +4,17 @@
 > **Main Project:** C9 ChronoDraft (Category 2 — LoL Macro Scouting & Hard Fearless Draft Management System)
 
 ## 1. The Real Engineering Bottleneck
-Building a coach-grade Hard Fearless Draft platform on **745 compressed GRID `.jsonl.zst` series (1,741 games)** as a solo developer poses four traps that silently corrupt naive hackathon prototypes:
+Building a coach-grade Hard Fearless Draft platform on **745 compressed GRID `.jsonl.zst` LoL series (`1,741` game rows in `meta/games.csv`: `1,697` `session_valid=True` + `44` `session_valid=False`)** as a solo developer poses four traps that silently corrupt naive hackathon prototypes:
 1. **Unordered Player Slots**: GRID's `team.players` array is *not* ordered `[TOP, JUNGLE, MID, BOT, SUPPORT]` (e.g., in LCS 2026 Playoffs `3000374`, Support sat in slot 0 and Top in slot 3).
-2. **Event Stream Rollbacks & Multi-Session Feeds**: Abandoned remakes emit `series-!started-game`; series `2885343` restarts `sequenceNumber` at a second `grid-started-feed`; 18 LoL series end with `valid: false`.
+2. **Event Stream Rollbacks & Multi-Session Feeds**: Abandoned remakes emit `series-!started-game`; series `2885343` restarts `sequenceNumber` at a second `grid-started-feed`; `18` LoL series contain `session_valid=False` sessions (yielding `728` series with valid sessions and `1` multi-session overlap).
 3. **Small-Sample Pro Illusion**: A pro player going `1-0` on a pocket pick shows a raw `100%` win rate unless shrunk via Empirical Bayes priors.
 4. **Strict License Redline**: Accidentally staging a single `.zst`, `meta/*.csv`, or `.duckdb` file into Git constitutes prohibited data redistribution.
 
-## 2. How JetBrains Tooling + AI Agents Solved It
-Rather than treating AI as a blind autocomplete box, we paired **PyCharm 2026.1.1** with explicit agent contracts (`.junie/guidelines.md` & `AGENTS.md`) modeled directly after Cloud9's own `stl-hackathon-2026-grid-starter/AGENTS.md`:
+## 2. How JetBrains Tooling + Contract-First AI Agents Solved It
+Rather than treating AI as a blind autocomplete box, we paired **PyCharm 2026.1.1** with explicit repo-level agent contracts (`.junie/guidelines.md` & `AGENTS.md`) modeled directly after Cloud9's own `stl-hackathon-2026-grid-starter/AGENTS.md`, combining AI coding agents for rapid implementation with PyCharm Run Configurations and Junie verification loops:
 
-- **Step 1 — Contract-First Agent Guardrails (`.junie/guidelines.md`)**: Before generating parser logic, we encoded every GRID invariant (streaming `zstandard.open`, `!` rollbacks, `valid: false` rejection, zero raw file commits) into `.junie/guidelines.md` and added `scripts/verify_no_data_leak.py` as a PyCharm Run Configuration.
-- **Step 2 — Telemetry-Driven Role Classification (Zero Hardcoding)**: After inspecting real Cloud9 Kia feeds in PyCharm, we collaborated with the agent to derive a deterministic 3-stage role classifier:
+- **Step 1 — Contract-First Agent Guardrails (`.junie/guidelines.md`)**: Before writing parser logic, we encoded every GRID invariant (streaming `zstandard.open`, `!` rollbacks, `valid: false` rejection, zero raw file commits) into `.junie/guidelines.md` and wired `scripts/verify_no_data_leak.py` + `Pytest_Suite` into `.idea/runConfigurations/` for 1-click PyCharm execution.
+- **Step 2 — Telemetry-Driven Role Classification (Zero Hardcoding)**: After inspecting real Cloud9 Kia feeds, we derived a deterministic 3-stage role classifier locked into unit tests:
   1. Highest `neutralMinion` → `JUNGLE` (230+ vs 0–5 for laners)
   2. Lowest `minion` + highest `visionScore` → `SUPPORT`
   3. Median early-game `(y - x)` coordinate on Summoner's Rift (`player-completed-increaseLevel`, 0–9m) → `TOP` / `MID` / `BOT`, stabilized via cross-game player majority vote.
@@ -26,7 +26,7 @@ Rather than treating AI as a blind autocomplete box, we paired **PyCharm 2026.1.
   - In parallel, the 20-step Draft Engine, Exact `5!` Bipartite Flex Matcher, True 2-Ply Adversarial Lookahead, Softmax Counterfactual Ban `ΔWP`, Snake Double-Pick Combo Lookahead, and Score-Aware Markov Series Regret (`1-1` `1.50g` vs `2-0` `0.75g`) were verified via **10/10 passing `Vitest` unit tests** (`web/src/engine/fearlessEngine.test.ts` — **`17/17` total tests**).
 
 ## 3. Workflow Evidence Checklist (Capture in PyCharm Before Final Submission)
-- [ ] **Screenshot 1**: PyCharm 2026.1.1 showing `.idea/runConfigurations/` executing `Pytest ETL & Analytics Suite` (7/7 green) alongside `Verify Zero GRID Data Leak` (`[PASS]`).
-- [ ] **Screenshot 2**: Junie / JetBrains Air session in PyCharm reading `.junie/guidelines.md` and refactoring or adding an edge-case test (e.g., `LECTest1` starter-filter guard or Bo5 Markov score regret).
-- [ ] **Screenshot 3**: Live `C9 ChronoDraft` War Room side-by-side with PyCharm terminal showing `29.5s` 16-core ETL completion + `17/17` tests -> instant browser War Room update.
-- [ ] **Optional Cross-Post**: Publish this story with the 3 screenshots on **Dev.to** or **LinkedIn** and link it directly in the Devpost Bonus Category field!
+- [x] **Screenshot 1** — PyCharm 2026.1.1 run configurations for [Pytest ETL & Analytics Suite (7/7)](docs/screenshots/01_pycharm_run_configs_green.png) and [Verify Zero GRID Data Leak (PASS)](docs/screenshots/01_pycharm_grid_leak_gate.png).
+- [ ] **Screenshot 2**: Junie / JetBrains Air verification session in PyCharm reading `.junie/guidelines.md` and auditing project invariants/tests (e.g., `LECTest1` starter-filter guard or Bo5 Markov score regret).
+- [x] **Screenshot 3** — [Side-by-side screenshots](docs/screenshots/03_pycharm_and_live_warroom.png) of the passing verification log open in PyCharm and the live C9 ChronoDraft War Room in Chrome with Stage Mode on.
+- [ ] **Optional Cross-Post**: Publish `DEVTO_WORKFLOW_ARTICLE.md` with the screenshots on **Dev.to** or **LinkedIn** and link it directly in the Devpost Bonus Category field!
