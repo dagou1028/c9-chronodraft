@@ -8,7 +8,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from etl.analytics import build_aggregate_bundle, empirical_bayes_rate
+from etl.analytics import _roc_auc, build_aggregate_bundle, calibrate_draft_win_model, empirical_bayes_rate
 from etl.grid_parser import coord_to_bin, infer_team_roles, parse_envelopes
 from scripts.verify_no_data_leak import check_paths
 
@@ -250,3 +250,54 @@ def test_zero_data_leak_guardrail() -> None:
         "extracts/games.parquet",
     ]
     assert len(check_paths(bad_paths)) == len(bad_paths)
+
+
+def test_roc_auc_and_causal_draft_calibration() -> None:
+    assert _roc_auc([0.0, 0.0, 1.0, 1.0], [0.1, 0.2, 0.8, 0.9]) == 1.0
+    assert _roc_auc([0.0, 1.0, 0.0, 1.0], [0.5, 0.5, 0.5, 0.5]) == 0.5
+
+    # Build 60 synthetic chronological games where Blue wins consistently when ahead in 14m gold
+    parsed = []
+    for idx in range(1, 61):
+        blue_wins = (idx % 3) != 0
+        game = _make_full_game(f"cal-{idx}", idx, winner_side="blue" if blue_wins else "red")
+        envelopes = [
+            {
+                "events": [
+                    {
+                        "type": "tick-14m",
+                        "seriesState": {
+                            "games": [
+                                {
+                                    "id": f"cal-{idx}",
+                                    "clock": {"currentSeconds": 840},
+                                    "teams": [
+                                        {"id": "47351", "totalMoneyEarned": 26500 if blue_wins else 23500},
+                                        {"id": "47363", "totalMoneyEarned": 24000 if blue_wins else 26000},
+                                    ],
+                                }
+                            ]
+                        },
+                    },
+                    {
+                        "type": "series-ended-game",
+                        "includesFullState": True,
+                        "seriesState": {"valid": True, "games": [game]},
+                    },
+                ]
+            }
+        ]
+        parsed.extend(
+            parse_envelopes(
+                envelopes,
+                series_id=f"cal-s-{idx}",
+                event_name="LCS - Split 3 2026",
+                scheduled_start=f"2026-08-{(idx % 28) + 1:02d}T20:00:00Z",
+            )
+        )
+
+    model = calibrate_draft_win_model(parsed)
+    assert model["trainGames"] > 0
+    assert model["holdoutGames"] > 0
+    assert 0.0 <= model["holdoutAuc"] <= 1.0
+    assert "earlyMacro" in model["weights"]

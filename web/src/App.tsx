@@ -31,6 +31,7 @@ import {
   exportSeriesBriefMarkdown,
   getHardFearlessBurnedSet,
   getUnavailableChampionIds,
+  predictDraftWinProb,
   recommendDraftOptions,
 } from "./engine/fearlessEngine";
 import { TeamDraftColumn } from "./components/TeamDraftColumn";
@@ -59,6 +60,7 @@ export const App: React.FC = () => {
   const [timerEnabled, setTimerEnabled] = useState<boolean>(false);
   const [secondsLeft, setSecondsLeft] = useState<number>(30);
   const [copiedNotice, setCopiedNotice] = useState<boolean>(false);
+  const [inspectedChampId, setInspectedChampId] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -145,8 +147,9 @@ export const App: React.FC = () => {
       champions,
       roleFilter,
       limit: stageMode ? 4 : 6,
+      modelWeights: meta?.draftModel?.weights,
     });
-  }, [activeSlot, gameNumber, seriesFormat, blueTeam, redTeam, completedGames, currentActions, champions, roleFilter, stageMode]);
+  }, [activeSlot, gameNumber, seriesFormat, blueTeam, redTeam, completedGames, currentActions, champions, roleFilter, stageMode, meta]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -188,6 +191,18 @@ export const App: React.FC = () => {
 
   const blueComp = useMemo(() => computeCompProfile(bluePicks, champById), [bluePicks, champById]);
   const redComp = useMemo(() => computeCompProfile(redPicks, champById), [redPicks, champById]);
+
+  const winProb = useMemo(() => {
+    if (!blueTeam || !redTeam) return null;
+    return predictDraftWinProb({
+      blueTeam,
+      redTeam,
+      bluePicks,
+      redPicks,
+      champById,
+      weights: meta?.draftModel?.weights,
+    });
+  }, [blueTeam, redTeam, bluePicks, redPicks, champById, meta]);
 
   const earlyCalls = useMemo(() => {
     if (!blueTeam || !redTeam) return [];
@@ -296,6 +311,7 @@ export const App: React.FC = () => {
       completedGames,
       currentActions,
       champions,
+      modelWeights: meta?.draftModel?.weights,
     });
     if (download) {
       const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
@@ -583,6 +599,75 @@ export const App: React.FC = () => {
             </div>
           </div>
 
+          {/* Calibrated Live Draft Win Probability Meter */}
+          {winProb && (
+            <div className="winprob-strip" aria-label="Calibrated live draft win probability">
+              <div className="winprob-top mono">
+                <span style={{ color: "var(--c9-blue)", fontWeight: 700 }}>
+                  {blueTeam.name} {winProb.blueWinProb.toFixed(1)}%
+                </span>
+                <span className="winprob-meta">
+                  {meta.draftModel
+                    ? `L2 LOGISTIC · ${meta.draftModel.holdoutGames}g OOS AUC ${meta.draftModel.holdoutAuc.toFixed(3)} · ${meta.draftModel.holdoutAccuracyPct}% ACC`
+                    : "CALIBRATED DRAFT WIN PROB"}
+                </span>
+                <span style={{ color: "var(--red-side)", fontWeight: 700 }}>
+                  {winProb.redWinProb.toFixed(1)}% {redTeam.name}
+                </span>
+              </div>
+              <div className="winprob-bar">
+                <div className="winprob-fill-blue" style={{ width: `${winProb.blueWinProb}%` }} />
+                <div className="winprob-midline" />
+              </div>
+              {!stageMode && (
+                <div className="winprob-drivers mono">
+                  <span>
+                    Team/Macro:{" "}
+                    <strong style={{ color: winProb.drivers.teamPrior >= 0 ? "var(--c9-blue)" : "var(--red-side)" }}>
+                      {winProb.drivers.teamPrior >= 0 ? "+" : ""}
+                      {winProb.drivers.teamPrior}%
+                    </strong>
+                  </span>
+                  <span>
+                    Side:{" "}
+                    <strong style={{ color: winProb.drivers.sideEdge >= 0 ? "var(--c9-blue)" : "var(--red-side)" }}>
+                      {winProb.drivers.sideEdge >= 0 ? "+" : ""}
+                      {winProb.drivers.sideEdge}%
+                    </strong>
+                  </span>
+                  <span>
+                    Draft EB:{" "}
+                    <strong style={{ color: winProb.drivers.champStrength >= 0 ? "var(--c9-blue)" : "var(--red-side)" }}>
+                      {winProb.drivers.champStrength >= 0 ? "+" : ""}
+                      {winProb.drivers.champStrength}%
+                    </strong>
+                  </span>
+                  <span>
+                    Mastery:{" "}
+                    <strong style={{ color: winProb.drivers.rosterMastery >= 0 ? "var(--c9-blue)" : "var(--red-side)" }}>
+                      {winProb.drivers.rosterMastery >= 0 ? "+" : ""}
+                      {winProb.drivers.rosterMastery}%
+                    </strong>
+                  </span>
+                  <span>
+                    Synergy:{" "}
+                    <strong style={{ color: winProb.drivers.synergyEdge >= 0 ? "var(--c9-blue)" : "var(--red-side)" }}>
+                      {winProb.drivers.synergyEdge >= 0 ? "+" : ""}
+                      {winProb.drivers.synergyEdge}%
+                    </strong>
+                  </span>
+                  <span>
+                    Counter:{" "}
+                    <strong style={{ color: winProb.drivers.counterEdge >= 0 ? "var(--c9-blue)" : "var(--red-side)" }}>
+                      {winProb.drivers.counterEdge >= 0 ? "+" : ""}
+                      {winProb.drivers.counterEdge}%
+                    </strong>
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* 2-Ply Fearless Regret Recommendations */}
           {activeSlot && (
             <div className="panel">
@@ -592,56 +677,113 @@ export const App: React.FC = () => {
                   2-PLY FEARLESS REGRET ENGINE ({activeSlot.type.toUpperCase()})
                 </h2>
                 <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-secondary)" }}>
-                  Press 1–{recommendations.length} to lock · EB Shrinkage + Pinch Lookahead
+                  Press 1–{recommendations.length} to lock · Exact Bipartite Flex + Minimax Ply-2
                 </span>
               </div>
               <div className="panel-body">
                 <div className="rec-grid">
-                  {recommendations.map((rec, idx) => (
-                    <button
-                      key={rec.champion.id}
-                      className={`rec-card ${idx === 0 ? "top-pick" : ""}`}
-                      onClick={() => handleSelectChampion(rec.champion.id)}
-                    >
-                      <div className="rec-head">
-                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-muted)" }}>
-                            #{idx + 1}
-                          </span>
-                          <span className="rec-name">{rec.champion.name}</span>
-                          <span className="mono" style={{ fontSize: 10, color: "var(--ink-secondary)" }}>
-                            {rec.targetRole}
-                          </span>
-                        </div>
-                        <span className="rec-score">{rec.totalScore.toFixed(1)}</span>
-                      </div>
-
-                      <div className="mono" style={{ fontSize: 10.5, color: "var(--ink-secondary)", display: "flex", gap: 8 }}>
-                        <span>EB WR {rec.champion.ebWinRate}%</span>
-                        <span>Pres {rec.champion.presencePct}%</span>
-                        {rec.breakdown.opponentPinch > 0 && (
-                          <span style={{ color: "var(--amber-pinch)" }}>Pinch +{rec.breakdown.opponentPinch}</span>
-                        )}
-                        {rec.breakdown.futureFlexCost > 0 && (
-                          <span style={{ color: "var(--red-side)" }}>Regret -{rec.breakdown.futureFlexCost}</span>
-                        )}
-                      </div>
-
-                      <div className="reason-row">
-                        {rec.reasons.length > 0 ? (
-                          rec.reasons.map((r, rIdx) => (
-                            <span key={rIdx} className={`reason-tag ${r.kind}`}>
-                              {r.label}
+                  {recommendations.map((rec, idx) => {
+                    const isExpanded = inspectedChampId === rec.champion.id;
+                    return (
+                      <div
+                        key={rec.champion.id}
+                        role="button"
+                        tabIndex={0}
+                        className={`rec-card ${idx === 0 ? "top-pick" : ""}`}
+                        onClick={() => handleSelectChampion(rec.champion.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            handleSelectChampion(rec.champion.id);
+                          }
+                        }}
+                      >
+                        <div className="rec-head">
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                            <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-muted)" }}>
+                              #{idx + 1}
                             </span>
-                          ))
-                        ) : (
-                          <span className="reason-tag positive">
-                            High pro presence ({rec.champion.picks}P / {rec.champion.bans}B)
-                          </span>
+                            <span className="rec-name">{rec.champion.name}</span>
+                            <span className="mono" style={{ fontSize: 10, color: "var(--ink-secondary)" }}>
+                              {rec.targetRole}
+                            </span>
+                          </div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                            {rec.winProbDelta !== 0 && (
+                              <span
+                                className={`wp-delta-pill mono ${rec.winProbDelta > 0 ? "pos" : "neg"}`}
+                                title="Calibrated Win Probability shift for acting side"
+                              >
+                                {rec.winProbDelta > 0 ? "+" : ""}
+                                {rec.winProbDelta.toFixed(1)}% WP
+                              </span>
+                            )}
+                            <span className="rec-score">{rec.totalScore.toFixed(1)}</span>
+                            {!stageMode && (
+                              <button
+                                type="button"
+                                className={`inspect-btn mono ${isExpanded ? "active" : ""}`}
+                                title="Inspect 7-factor math breakdown"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setInspectedChampId((cur) => (cur === rec.champion.id ? null : rec.champion.id));
+                                }}
+                              >
+                                {isExpanded ? "×" : "i"}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="mono rec-metrics-line">
+                          <span>EB {rec.champion.ebWinRate}%</span>
+                          <span>Pres {rec.champion.presencePct}%</span>
+                          {rec.breakdown.opponentPinch > 0 && (
+                            <span style={{ color: "var(--amber-pinch)" }}>Pinch +{rec.breakdown.opponentPinch}</span>
+                          )}
+                          {rec.breakdown.twoPlyDelta !== 0 && (
+                            <span style={{ color: rec.breakdown.twoPlyDelta > 0 ? "var(--emerald-ok)" : "var(--red-side)" }}>
+                              2-Ply {rec.breakdown.twoPlyDelta > 0 ? "+" : ""}
+                              {rec.breakdown.twoPlyDelta}
+                            </span>
+                          )}
+                          {rec.breakdown.futureFlexCost > 0 && (
+                            <span style={{ color: "var(--red-side)" }}>Regret -{rec.breakdown.futureFlexCost}</span>
+                          )}
+                        </div>
+
+                        {rec.predictedReply && !stageMode && (
+                          <div className="two-ply-line mono">↳ {rec.predictedReply.summary}</div>
+                        )}
+
+                        <div className="reason-row">
+                          {rec.reasons.length > 0 ? (
+                            rec.reasons.map((r, rIdx) => (
+                              <span key={rIdx} className={`reason-tag ${r.kind}`}>
+                                {r.label}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="reason-tag positive">
+                              High pro presence ({rec.champion.picks}P / {rec.champion.bans}B)
+                            </span>
+                          )}
+                        </div>
+
+                        {isExpanded && !stageMode && (
+                          <div className="factor-drawer mono" onClick={(e) => e.stopPropagation()}>
+                            <span>Meta/Mast: {rec.breakdown.metaAndMastery}</span>
+                            <span>Syn: {rec.breakdown.synergyLift}</span>
+                            <span>Cnt: {rec.breakdown.counterLift}</span>
+                            <span>Comp: {rec.breakdown.compBalance}</span>
+                            <span>Pinch: +{rec.breakdown.opponentPinch}</span>
+                            <span>2-Ply: {rec.breakdown.twoPlyDelta >= 0 ? "+" : ""}{rec.breakdown.twoPlyDelta}</span>
+                            <span>Regret: -{rec.breakdown.futureFlexCost}</span>
+                          </div>
                         )}
                       </div>
-                    </button>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>

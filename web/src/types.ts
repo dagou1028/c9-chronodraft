@@ -4,6 +4,28 @@ export type DraftActionType = "ban" | "pick";
 
 export const ROLES: Role[] = ["TOP", "JUNGLE", "MID", "BOT", "SUPPORT"];
 
+export interface DraftModelWeights {
+  intercept: number;
+  teamPrior: number;
+  sidePrior: number;
+  earlyMacro?: number;
+  champStrength: number;
+  mastery: number;
+  synergy: number;
+  counter: number;
+}
+
+export interface DraftModelSummary {
+  method: string;
+  trainGames: number;
+  holdoutGames: number;
+  holdoutAccuracyPct: number;
+  holdoutAuc: number;
+  holdoutBrier: number;
+  baselineBrier: number;
+  weights: DraftModelWeights;
+}
+
 export interface MetaSummary {
   project: string;
   dataSource: string;
@@ -16,6 +38,7 @@ export interface MetaSummary {
   topPatches: string[];
   fearlessGamesBySlot: { g1: number; g2: number; g3Plus: number };
   cloud9TeamId: string | null;
+  draftModel?: DraftModelSummary;
 }
 
 export interface ChampionPairStat {
@@ -169,18 +192,44 @@ export interface RecommendationReason {
   kind: "positive" | "pinch" | "caution";
 }
 
+export interface DraftWinProbEstimate {
+  blueWinProb: number; // 0..100
+  redWinProb: number;  // 0..100
+  draftProgress: number; // 0..1 (picks locked / 10)
+  drivers: {
+    teamPrior: number;     // percentage-point swing for Blue
+    sideEdge: number;
+    champStrength: number;
+    rosterMastery: number;
+    synergyEdge: number;
+    counterEdge: number;
+    compBalance: number;
+  };
+}
+
+export interface TwoPlyReplyPreview {
+  championId: string;
+  championName: string;
+  role: Role;
+  threatScore: number;
+  summary: string;
+}
+
 export interface DraftRecommendation {
   champion: ChampionData;
   totalScore: number;
   targetRole: Role;
+  winProbDelta: number; // percentage-point gain for acting team
   breakdown: {
     metaAndMastery: number;
     synergyLift: number;
     counterLift: number;
     compBalance: number;
     opponentPinch: number;
+    twoPlyDelta: number;
     futureFlexCost: number;
   };
+  predictedReply?: TwoPlyReplyPreview;
   reasons: RecommendationReason[];
 }
 

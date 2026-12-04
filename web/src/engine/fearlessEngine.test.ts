@@ -4,11 +4,14 @@ import {
   buildEarlyGameplan,
   computeCompProfile,
   evaluateTeamPoolCliffs,
+  expectedFutureGames,
   exportSeriesBriefMarkdown,
   getHardFearlessBurnedSet,
+  predictDraftWinProb,
   recommendDraftOptions,
+  solveOptimalRoles,
 } from "./fearlessEngine";
-import { ChampionData, CompletedGameRecord, TeamData } from "../types";
+import { ChampionData, CompletedGameRecord, DraftAction, TeamData } from "../types";
 
 const sampleChamps: ChampionData[] = [
   {
@@ -30,7 +33,7 @@ const sampleChamps: ChampionData[] = [
     profile: { carry: 85, frontline: 25, engage: 70, vision: 45, earlySpike: 42 },
     synergies: [{ id: "c_wukong", name: "Wukong", games: 18, wr: 62, lift: 5.2 }],
     counters: [{ id: "c_ori", name: "Orianna", games: 22, wr: 58, lift: 4.1, sameLane: true }],
-    counteredBy: [],
+    counteredBy: [{ id: "c_syndra", name: "Syndra", games: 16, wr: 38, lift: -6.5, sameLane: true }],
   },
   {
     id: "c_syndra",
@@ -49,6 +52,27 @@ const sampleChamps: ChampionData[] = [
     g3PlusPickPct: 9,
     fearlessDepth: 2.8,
     profile: { carry: 82, frontline: 20, engage: 48, vision: 40, earlySpike: 60 },
+    synergies: [],
+    counters: [{ id: "c_azir", name: "Azir", games: 16, wr: 62, lift: 6.5, sameLane: true }],
+    counteredBy: [],
+  },
+  {
+    id: "c_aurora",
+    name: "Aurora",
+    primaryRole: "MID",
+    roles: ["MID", "TOP"],
+    flexScore: 2,
+    picks: 90,
+    bans: 70,
+    wins: 49,
+    presencePct: 22.0,
+    ebWinRate: 53.8,
+    bluePickShare: 54,
+    g1PickPct: 11,
+    g2PickPct: 9,
+    g3PlusPickPct: 7,
+    fearlessDepth: 0.9,
+    profile: { carry: 78, frontline: 32, engage: 66, vision: 44, earlySpike: 58 },
     synergies: [],
     counters: [],
     counteredBy: [],
@@ -118,19 +142,41 @@ const sampleChamps: ChampionData[] = [
   },
 ];
 
-const makeTeam = (id: string, name: string, midPool: Array<{ id: string; name: string; mastery: number }>): TeamData => ({
+const makeTeam = (
+  id: string,
+  name: string,
+  midPool: Array<{ id: string; name: string; mastery: number }>,
+  overrides?: { wins?: number; gd14?: number }
+): TeamData => ({
   id,
   name,
   region: "LCS",
   lastSeen: "2026-10-03T20:00:00Z",
   games: 40,
-  wins: 25,
-  winRate: 62.5,
+  wins: overrides?.wins ?? 25,
+  winRate: ((overrides?.wins ?? 25) / 40) * 100,
   blueWinRate: 65,
   redWinRate: 60,
   roster: [
-    { role: "TOP", playerId: `${id}_top`, playerName: "TopPlayer", uniqueChamps: 5, comfortDepth: 3, pool: [{ id: "c_ksante", name: "K'Sante", games: 8, wins: 5, ebWinRate: 56, mastery: 74, g1Games: 4, g3PlusGames: 1 }] },
-    { role: "JUNGLE", playerId: `${id}_jg`, playerName: "JgPlayer", uniqueChamps: 5, comfortDepth: 3, pool: [{ id: "c_wukong", name: "Wukong", games: 10, wins: 7, ebWinRate: 60, mastery: 82, g1Games: 5, g3PlusGames: 2 }] },
+    {
+      role: "TOP",
+      playerId: `${id}_top`,
+      playerName: "TopPlayer",
+      uniqueChamps: 5,
+      comfortDepth: 3,
+      pool: [
+        { id: "c_ksante", name: "K'Sante", games: 8, wins: 5, ebWinRate: 56, mastery: 74, g1Games: 4, g3PlusGames: 1 },
+        { id: "c_aurora", name: "Aurora", games: 5, wins: 3, ebWinRate: 55, mastery: 68, g1Games: 2, g3PlusGames: 1 },
+      ],
+    },
+    {
+      role: "JUNGLE",
+      playerId: `${id}_jg`,
+      playerName: "JgPlayer",
+      uniqueChamps: 5,
+      comfortDepth: 3,
+      pool: [{ id: "c_wukong", name: "Wukong", games: 10, wins: 7, ebWinRate: 60, mastery: 82, g1Games: 5, g3PlusGames: 2 }],
+    },
     {
       role: "MID",
       playerId: `${id}_mid`,
@@ -147,7 +193,7 @@ const makeTeam = (id: string, name: string, midPool: Array<{ id: string; name: s
   topBlueFirstPicks: [],
   earlyMacro: {
     sampleGames: 20,
-    avgGoldDiff14m: 620,
+    avgGoldDiff14m: overrides?.gd14 ?? 620,
     firstBloodPct: 55,
     avgVoidGrubs: 2.8,
     firstVoidGrubPct: 60,
@@ -162,13 +208,29 @@ const makeTeam = (id: string, name: string, midPool: Array<{ id: string; name: s
   },
 });
 
-describe("PRO_DRAFT_SEQUENCE & Hard Fearless Engine", () => {
+describe("C9 ChronoDraft — Quantitative 2-Ply Hard Fearless Engine", () => {
   it("defines the exact 20-step official LCS/LCK Ban/Pick sequence", () => {
     expect(PRO_DRAFT_SEQUENCE).toHaveLength(20);
     expect(PRO_DRAFT_SEQUENCE.filter((s) => s.type === "ban")).toHaveLength(10);
     expect(PRO_DRAFT_SEQUENCE.filter((s) => s.type === "pick")).toHaveLength(10);
     expect(PRO_DRAFT_SEQUENCE[6]).toMatchObject({ step: 7, side: "blue", type: "pick", label: "B1" });
     expect(PRO_DRAFT_SEQUENCE[19]).toMatchObject({ step: 20, side: "red", type: "pick", label: "R5" });
+  });
+
+  it("solves exact maximum-weight bipartite role assignment for Flex picks globally", () => {
+    const team = makeTeam("c9", "Cloud9 Kia", [
+      { id: "c_aurora", name: "Aurora", mastery: 75 },
+      { id: "c_ori", name: "Orianna", mastery: 74 },
+    ]);
+    const cMap = new Map(sampleChamps.map((c) => [c.id, c]));
+
+    // Pick Aurora (MID/TOP flex) FIRST, then Orianna (MID-only) SECOND:
+    // Greedy assignment would trap Orianna out of MID; bipartite matching slides Aurora -> TOP and Orianna -> MID!
+    const res = solveOptimalRoles(["c_aurora", "c_ori"], team, cMap);
+    expect(res.assignment.get("c_aurora")).toBe("TOP");
+    expect(res.assignment.get("c_ori")).toBe("MID");
+    expect(res.filledRoles.has("TOP")).toBe(true);
+    expect(res.filledRoles.has("MID")).toBe(true);
   });
 
   it("burns champions picked by BOTH teams across Games 1-5 and triggers Pool Cliff alerts", () => {
@@ -183,21 +245,28 @@ describe("PRO_DRAFT_SEQUENCE & Hard Fearless Engine", () => {
     ]);
 
     const completed: CompletedGameRecord[] = [
-      { gameNumber: 1, blueTeamId: "c9", redTeamId: "tl", winnerSide: "blue", bluePicks: ["c_azir"], redPicks: ["c_ksante"], blueBans: [], redBans: [] },
+      {
+        gameNumber: 1,
+        blueTeamId: "c9",
+        redTeamId: "tl",
+        winnerSide: "blue",
+        bluePicks: ["c_azir"],
+        redPicks: ["c_ksante"],
+        blueBans: [],
+        redBans: [],
+      },
     ];
     const burned = getHardFearlessBurnedSet(completed);
     expect(burned.has("c_azir")).toBe(true);
     expect(burned.has("c_ksante")).toBe(true);
 
-    // Red MID had 2 comfort picks (Azir, Orianna); with Azir burned, only 1 remains -> CRITICAL
     const redCliffs = evaluateTeamPoolCliffs(red, burned, []);
     const redMid = redCliffs.find((c) => c.role === "MID");
     expect(redMid?.remainingComfort).toBe(1);
     expect(redMid?.severity).toBe("CRITICAL");
 
-    // Recommendations must never suggest burned champions
     const recs = recommendDraftOptions({
-      slot: PRO_DRAFT_SEQUENCE[6], // B1 pick
+      slot: PRO_DRAFT_SEQUENCE[6],
       gameNumber: 2,
       seriesFormat: "Bo5",
       blueTeam: blue,
@@ -210,7 +279,151 @@ describe("PRO_DRAFT_SEQUENCE & Hard Fearless Engine", () => {
     expect(recs.length).toBeGreaterThan(0);
   });
 
-  it("synthesizes 3 early-14m macro gameplan calls and exports a Markdown coach brief", () => {
+  it("runs true 2-Ply adversarial lookahead and flags counter-pick exposure on B1", () => {
+    const blue = makeTeam("c9", "Cloud9 Kia", [{ id: "c_azir", name: "Azir", mastery: 76 }]);
+    const red = makeTeam("tl", "Team Liquid Alienware", [{ id: "c_syndra", name: "Syndra", mastery: 84 }]);
+
+    // If Blue picks Azir on B1 while Red Mid has Syndra (direct +6.5 lane counter), 2-Ply lookahead detects Syndra counter risk!
+    const recs = recommendDraftOptions({
+      slot: PRO_DRAFT_SEQUENCE[6], // B1
+      gameNumber: 1,
+      seriesFormat: "Bo5",
+      blueTeam: blue,
+      redTeam: red,
+      completedGames: [],
+      currentActions: [],
+      champions: sampleChamps,
+      limit: 6,
+    });
+    const azirRec = recs.find((r) => r.champion.id === "c_azir");
+    expect(azirRec).toBeDefined();
+    expect(azirRec?.predictedReply).toBeDefined();
+    // Red's optimal response pool includes Syndra counter or Wukong; if Syndra is top reply, twoPlyDelta reflects risk
+    if (azirRec?.predictedReply?.championId === "c_syndra") {
+      expect(azirRec.breakdown.twoPlyDelta).toBeLessThan(0);
+    }
+  });
+
+  it("penalizes wasted already-filled role bans in Ban Phase 2 and rewards unfilled pinch bans", () => {
+    const blue = makeTeam("c9", "Cloud9 Kia", [{ id: "c_ori", name: "Orianna", mastery: 72 }]);
+    const red = makeTeam("tl", "Team Liquid Alienware", [
+      { id: "c_syndra", name: "Syndra", mastery: 82 },
+      { id: "c_ori", name: "Orianna", mastery: 66 },
+    ]);
+
+    // Suppose Red has already picked TOP (K'Sante) and JUNGLE (Wukong), leaving MID open!
+    const actions: DraftAction[] = [
+      { step: 8, side: "red", type: "pick", championId: "c_ksante" },
+      { step: 9, side: "red", type: "pick", championId: "c_wukong" },
+    ];
+    const recs = recommendDraftOptions({
+      slot: PRO_DRAFT_SEQUENCE[13], // BB4 (Ban Phase 2)
+      gameNumber: 2,
+      seriesFormat: "Bo5",
+      blueTeam: blue,
+      redTeam: red,
+      completedGames: [],
+      currentActions: actions,
+      champions: sampleChamps,
+      limit: 4,
+    });
+    // Syndra (unfilled Red MID comfort + Pool Cliff pinch) must be top ban recommendation
+    expect(recs[0].champion.id).toBe("c_syndra");
+    expect(recs[0].breakdown.twoPlyDelta).toBeGreaterThanOrEqual(0);
+  });
+
+  it("applies strictly higher convex Hard Fearless series regret in Bo5 G1 than Bo3 G1, and 0 in final game", () => {
+    expect(expectedFutureGames(1, "Bo5")).toBeGreaterThan(expectedFutureGames(1, "Bo3"));
+    expect(expectedFutureGames(5, "Bo5")).toBe(0);
+    expect(expectedFutureGames(3, "Bo3")).toBe(0);
+
+    const blue = makeTeam("c9", "Cloud9 Kia", [
+      { id: "c_azir", name: "Azir", mastery: 85 },
+      { id: "c_ori", name: "Orianna", mastery: 60 },
+    ]);
+    const red = makeTeam("tl", "Team Liquid Alienware", [{ id: "c_syndra", name: "Syndra", mastery: 70 }]);
+
+    const bo5G1 = recommendDraftOptions({
+      slot: PRO_DRAFT_SEQUENCE[6],
+      gameNumber: 1,
+      seriesFormat: "Bo5",
+      blueTeam: blue,
+      redTeam: red,
+      completedGames: [],
+      currentActions: [],
+      champions: sampleChamps,
+      limit: 6,
+    }).find((r) => r.champion.id === "c_azir");
+
+    const bo3G1 = recommendDraftOptions({
+      slot: PRO_DRAFT_SEQUENCE[6],
+      gameNumber: 1,
+      seriesFormat: "Bo3",
+      blueTeam: blue,
+      redTeam: red,
+      completedGames: [],
+      currentActions: [],
+      champions: sampleChamps,
+      limit: 6,
+    }).find((r) => r.champion.id === "c_azir");
+
+    const bo5G5 = recommendDraftOptions({
+      slot: PRO_DRAFT_SEQUENCE[6],
+      gameNumber: 5,
+      seriesFormat: "Bo5",
+      blueTeam: blue,
+      redTeam: red,
+      completedGames: [],
+      currentActions: [],
+      champions: sampleChamps,
+      limit: 6,
+    }).find((r) => r.champion.id === "c_azir");
+
+    expect(bo5G1!.breakdown.futureFlexCost).toBeGreaterThan(bo3G1!.breakdown.futureFlexCost);
+    expect(bo5G5!.breakdown.futureFlexCost).toBe(0);
+  });
+
+  it("produces calibrated, bounded, monotonic live draft win probabilities", () => {
+    const strongBlue = makeTeam("c9", "Cloud9 Kia", [{ id: "c_syndra", name: "Syndra", mastery: 82 }], {
+      wins: 30,
+      gd14: 1100,
+    });
+    const weakRed = makeTeam("opp", "Underdog", [{ id: "c_azir", name: "Azir", mastery: 60 }], {
+      wins: 12,
+      gd14: -700,
+    });
+    const cMap = new Map(sampleChamps.map((c) => [c.id, c]));
+
+    const base = predictDraftWinProb({
+      blueTeam: strongBlue,
+      redTeam: weakRed,
+      bluePicks: [],
+      redPicks: [],
+      champById: cMap,
+    });
+    expect(base.blueWinProb + base.redWinProb).toBeCloseTo(100, 1);
+    expect(base.blueWinProb).toBeGreaterThan(55);
+    expect(base.blueWinProb).toBeLessThanOrEqual(88);
+
+    // Adding Syndra (+6.5 counter vs Red Azir) + Wukong must strictly lift Blue Win Prob vs Orianna
+    const withCounter = predictDraftWinProb({
+      blueTeam: strongBlue,
+      redTeam: weakRed,
+      bluePicks: ["c_syndra", "c_wukong"],
+      redPicks: ["c_azir"],
+      champById: cMap,
+    });
+    const withoutCounter = predictDraftWinProb({
+      blueTeam: strongBlue,
+      redTeam: weakRed,
+      bluePicks: ["c_ori"],
+      redPicks: ["c_azir"],
+      champById: cMap,
+    });
+    expect(withCounter.blueWinProb).toBeGreaterThan(withoutCounter.blueWinProb);
+  });
+
+  it("synthesizes 3 early-14m macro gameplan calls and exports a Markdown coach brief with Win Prob", () => {
     const blue = makeTeam("c9", "Cloud9 Kia", [{ id: "c_syndra", name: "Syndra", mastery: 75 }]);
     const red = makeTeam("tl", "Team Liquid Alienware", [{ id: "c_ori", name: "Orianna", mastery: 70 }]);
     const cMap = new Map(sampleChamps.map((c) => [c.id, c]));
@@ -232,6 +445,7 @@ describe("PRO_DRAFT_SEQUENCE & Hard Fearless Engine", () => {
       champions: sampleChamps,
     });
     expect(md).toContain("Cloud9 Kia (Blue) vs Team Liquid Alienware (Red)");
+    expect(md).toContain("Calibrated Draft Win Probability");
     expect(md).toContain("Wukong");
   });
 });

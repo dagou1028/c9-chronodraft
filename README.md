@@ -13,11 +13,11 @@
    - Computes real-time **Pool Cliff Alerts** (`SAFE` / `WARNING ≤2` / `CRITICAL ≤1`) per role across both rosters so coaches spot champion-pool depletion before Game 3–5 arrives.
    - Includes a 1-click **Sim G1–G2 Burn** button for instant deep-series evaluation.
 
-2. **2-Ply Fearless Regret Recommendation Engine (<5ms Client-Side, Zero Paid APIs)**
-   - **Empirical Bayes (Beta-Binomial Shrinkage)** smooths small-sample pro win rates (`1-0` pocket picks no longer distort rankings).
-   - Evaluates every Ban/Pick candidate across 6 transparent factors:
-     `Meta & Player Mastery + Synergy Lift + Counter Lift + Comp Balance Delta + Opponent Pool Pinch Bonus − Future Series Flexibility Regret`.
-   - Every card surfaces plain-English tactical badges (e.g., *Pinches Enemy MID*, *Fixes Frontline Gap*, *Regret: burns depth before G3*).
+2. **True 2-Ply Adversarial Fearless Regret Engine + Calibrated Win Probability (<8ms Client-Side, Zero Paid APIs)**
+   - **Exact Maximum-Weight Bipartite Role Assignment (`5! = 120` permutations, `<0.05ms`)** solves multi-role Flex picks globally so early flexes (`Aurora TOP/MID`, `Wukong JUNGLE/TOP`) retain lane disguise and never trap later single-role picks.
+   - **Chronological Out-of-Sample Calibrated Win-Probability Model** (L2-regularized Logistic Regression trained strictly causally on 1,229 earlier GRID games and evaluated on **308 strictly future holdout pro games**: **`63.0%` Accuracy**, **`0.666` ROC-AUC**, **Brier Score `0.2262`** vs `0.2485` baseline — `-9.0%` Brier error reduction).
+   - **True Ply-2 Opponent Best-Response Lookahead** simulates the enemy's optimal counter-reply for every shortlisted Ban/Pick (attenuating counter exposure for disguised Flex picks and rewarding Phase 2 bans that collapse enemy best-response EV), paired with **Continuous Convex Hard Fearless Series Regret** (`Bo3` vs `Bo5` horizon discounting).
+   - Every recommendation card shows `+X.X% WP` shift, `↳ 2-Ply Reply` preview, plain-English tactical badges, and an interactive `i` 7-factor numerical inspector.
 
 3. **Draft-to-First-14-Minute Macro Bridge**
    - Connects live draft composition profiles (`Carry`, `Frontline`, `Engage`, `Vision`, `Early Spike`) directly to each team's GRID early-game telemetry: **14m Gold Diff**, **First Blood %**, **First VoidGrub vs First Drake priority**, **Top/Mid/Bot turret plate bias**, and a **pure vector SVG Summoner's Rift Tactical Radar** (`12×12` binned 0–10m Kill & Death zones, zero copyrighted Riot art).

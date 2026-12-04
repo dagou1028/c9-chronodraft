@@ -19,6 +19,266 @@ def empirical_bayes_rate(wins: float, games: float, prior_mean: float = 0.5, pri
     return (wins + prior_strength * prior_mean) / (games + prior_strength)
 
 
+def _sigmoid(z: float) -> float:
+    if z >= 35.0:
+        return 1.0
+    if z <= -35.0:
+        return 0.0
+    return 1.0 / (1.0 + math.exp(-z))
+
+
+def _roc_auc(y_true: list[float], y_score: list[float]) -> float:
+    """Exact rank-based ROC-AUC in pure Python stdlib (handles ties)."""
+    paired = sorted(zip(y_score, y_true), key=lambda x: x[0])
+    n_pos = sum(1 for _, y in paired if y >= 0.5)
+    n_neg = len(paired) - n_pos
+    if n_pos == 0 or n_neg == 0:
+        return 0.5
+    rank_sum = 0.0
+    i = 0
+    n = len(paired)
+    while i < n:
+        j = i + 1
+        while j < n and abs(paired[j][0] - paired[i][0]) < 1e-12:
+            j += 1
+        avg_rank = 0.5 * (i + 1 + j)
+        for k in range(i, j):
+            if paired[k][1] >= 0.5:
+                rank_sum += avg_rank
+        i = j
+    return (rank_sum - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg)
+
+
+def calibrate_draft_win_model(games: list[ParsedGame]) -> dict[str, Any]:
+    """Chronological, strictly causal L2-regularized Logistic Regression backtest on GRID games.
+
+    Computes pre-game features using ONLY strictly earlier matches (zero future leakage),
+    fits weights on the chronological first 80%, and evaluates out-of-sample on the final 20%.
+    """
+    default_weights = {
+        "intercept": 0.04,
+        "teamPrior": 0.025,
+        "sidePrior": 0.012,
+        "earlyMacro": 0.035,
+        "champStrength": 0.014,
+        "mastery": 0.015,
+        "synergy": 0.004,
+        "counter": 0.007,
+    }
+    if len(games) < 40:
+        return {
+            "method": "Chronological L2-Regularized Logistic Calibration (Prior Fallback)",
+            "trainGames": 0,
+            "holdoutGames": 0,
+            "holdoutAccuracyPct": 50.0,
+            "holdoutAuc": 0.5,
+            "holdoutBrier": 0.25,
+            "baselineBrier": 0.25,
+            "weights": default_weights,
+        }
+
+    ordered = sorted(games, key=lambda g: (g.scheduled_start, g.series_id, g.game_number))
+
+    # Causal online state (updated ONLY after extracting features for each game)
+    t_games: Counter[str] = Counter()
+    t_wins: Counter[str] = Counter()
+    t_blue_g: Counter[str] = Counter()
+    t_blue_w: Counter[str] = Counter()
+    t_red_g: Counter[str] = Counter()
+    t_red_w: Counter[str] = Counter()
+    t_gd14_sum: defaultdict[str, float] = defaultdict(float)
+    t_gd14_n: Counter[str] = Counter()
+    c_games: Counter[str] = Counter()
+    c_wins: Counter[str] = Counter()
+    pc_games: Counter[tuple[str, str]] = Counter()
+    pc_wins: Counter[tuple[str, str]] = Counter()
+    syn_g: Counter[tuple[str, str]] = Counter()
+    syn_w: Counter[tuple[str, str]] = Counter()
+    cnt_g: Counter[tuple[str, str]] = Counter()
+    cnt_w: Counter[tuple[str, str]] = Counter()
+
+    rows_x: list[list[float]] = []
+    rows_y: list[float] = []
+
+    for g in ordered:
+        blue_players = [p for p in g.players if p.side == "blue"]
+        red_players = [p for p in g.players if p.side == "red"]
+        if len(blue_players) == 5 and len(red_players) == 5:
+            b_tid, r_tid = g.blue_team_id, g.red_team_id
+            b_team_eb = empirical_bayes_rate(t_wins[b_tid], t_games[b_tid], 0.5, 10.0)
+            r_team_eb = empirical_bayes_rate(t_wins[r_tid], t_games[r_tid], 0.5, 10.0)
+            team_prior_diff = 100.0 * (b_team_eb - r_team_eb)
+
+            b_side_eb = empirical_bayes_rate(t_blue_w[b_tid], t_blue_g[b_tid], 0.52, 12.0)
+            r_side_eb = empirical_bayes_rate(t_red_w[r_tid], t_red_g[r_tid], 0.48, 12.0)
+            side_prior_diff = 100.0 * (b_side_eb - r_side_eb)
+
+            # Causal shrunk 14m Gold Diff (in units of 100g, shrunk toward 0 with prior strength 6)
+            b_gd14 = t_gd14_sum[b_tid] / (t_gd14_n[b_tid] + 6.0)
+            r_gd14 = t_gd14_sum[r_tid] / (t_gd14_n[r_tid] + 6.0)
+            early_macro_diff = (b_gd14 - r_gd14) / 100.0
+
+            b_champ_ebs = [empirical_bayes_rate(c_wins[p.champion_id], c_games[p.champion_id], 0.5, 16.0) for p in blue_players]
+            r_champ_ebs = [empirical_bayes_rate(c_wins[p.champion_id], c_games[p.champion_id], 0.5, 16.0) for p in red_players]
+            champ_diff = 100.0 * (sum(b_champ_ebs) / 5.0 - sum(r_champ_ebs) / 5.0)
+
+            b_mast = [
+                empirical_bayes_rate(pc_wins[(p.player_id, p.champion_id)], pc_games[(p.player_id, p.champion_id)], ceb, 8.0) - ceb
+                for p, ceb in zip(blue_players, b_champ_ebs)
+            ]
+            r_mast = [
+                empirical_bayes_rate(pc_wins[(p.player_id, p.champion_id)], pc_games[(p.player_id, p.champion_id)], ceb, 8.0) - ceb
+                for p, ceb in zip(red_players, r_champ_ebs)
+            ]
+            mastery_diff = 100.0 * (sum(b_mast) / 5.0 - sum(r_mast) / 5.0)
+
+            def _syn_avg(pls: list[Any], cebs: list[float]) -> float:
+                lifts: list[float] = []
+                for i in range(len(pls)):
+                    for j in range(i + 1, len(pls)):
+                        c1, c2 = pls[i].champion_id, pls[j].champion_id
+                        pair = (c1, c2) if c1 < c2 else (c2, c1)
+                        gn = syn_g[pair]
+                        if gn >= 3:
+                            exp_wr = 0.5 * (cebs[i] + cebs[j])
+                            obs = empirical_bayes_rate(syn_w[pair], gn, exp_wr, 10.0)
+                            lifts.append(100.0 * (obs - exp_wr))
+                return sum(lifts) / len(lifts) if lifts else 0.0
+
+            synergy_diff = _syn_avg(blue_players, b_champ_ebs) - _syn_avg(red_players, r_champ_ebs)
+
+            cnt_lifts: list[float] = []
+            for bp, b_eb in zip(blue_players, b_champ_ebs):
+                for rp, r_eb in zip(red_players, r_champ_ebs):
+                    pair = (bp.champion_id, rp.champion_id)
+                    gn = cnt_g[pair]
+                    if gn >= 3:
+                        exp_wr = max(0.35, min(0.65, 0.5 + (b_eb - r_eb)))
+                        obs = empirical_bayes_rate(cnt_w[pair], gn, exp_wr, 10.0)
+                        cnt_lifts.append(100.0 * (obs - exp_wr))
+            counter_diff = sum(cnt_lifts) / len(cnt_lifts) if cnt_lifts else 0.0
+
+            rows_x.append([team_prior_diff, side_prior_diff, early_macro_diff, champ_diff, mastery_diff, synergy_diff, counter_diff])
+            rows_y.append(1.0 if g.winner_team_id == g.blue_team_id else 0.0)
+
+        # Update causal counts strictly AFTER feature extraction
+        b_won = 1 if g.winner_team_id == g.blue_team_id else 0
+        r_won = 1 - b_won
+        t_games[g.blue_team_id] += 1
+        t_wins[g.blue_team_id] += b_won
+        t_blue_g[g.blue_team_id] += 1
+        t_blue_w[g.blue_team_id] += b_won
+        t_games[g.red_team_id] += 1
+        t_wins[g.red_team_id] += r_won
+        t_red_g[g.red_team_id] += 1
+        t_red_w[g.red_team_id] += r_won
+        if g.gold_diff_14m_blue is not None:
+            t_gd14_sum[g.blue_team_id] += float(g.gold_diff_14m_blue)
+            t_gd14_n[g.blue_team_id] += 1
+            t_gd14_sum[g.red_team_id] -= float(g.gold_diff_14m_blue)
+            t_gd14_n[g.red_team_id] += 1
+
+        for p in g.players:
+            pw = 1 if p.team_id == g.winner_team_id else 0
+            c_games[p.champion_id] += 1
+            c_wins[p.champion_id] += pw
+            pc_games[(p.player_id, p.champion_id)] += 1
+            pc_wins[(p.player_id, p.champion_id)] += pw
+
+        for pls, won_flag in ((blue_players, b_won), (red_players, r_won)):
+            for i in range(len(pls)):
+                for j in range(i + 1, len(pls)):
+                    c1, c2 = pls[i].champion_id, pls[j].champion_id
+                    pair = (c1, c2) if c1 < c2 else (c2, c1)
+                    syn_g[pair] += 1
+                    syn_w[pair] += won_flag
+        for bp in blue_players:
+            for rp in red_players:
+                cnt_g[(bp.champion_id, rp.champion_id)] += 1
+                cnt_w[(bp.champion_id, rp.champion_id)] += b_won
+                cnt_g[(rp.champion_id, bp.champion_id)] += 1
+                cnt_w[(rp.champion_id, bp.champion_id)] += r_won
+
+    burn_in = min(160, len(rows_x) // 5)
+    xs = rows_x[burn_in:]
+    ys = rows_y[burn_in:]
+    split = int(len(xs) * 0.8)
+    x_tr, y_tr = xs[:split], ys[:split]
+    x_te, y_te = xs[split:], ys[split:]
+
+    if len(x_tr) < 20 or len(x_te) < 10:
+        return {
+            "method": "Chronological L2-Regularized Logistic Calibration (Prior Fallback)",
+            "trainGames": len(x_tr),
+            "holdoutGames": len(x_te),
+            "holdoutAccuracyPct": 50.0,
+            "holdoutAuc": 0.5,
+            "holdoutBrier": 0.25,
+            "baselineBrier": 0.25,
+            "weights": default_weights,
+        }
+
+    # Standardize training features for stable L2 logistic gradient descent
+    n_feat = 7
+    n_tr = len(x_tr)
+    means = [sum(r[j] for r in x_tr) / n_tr for j in range(n_feat)]
+    stds = [
+        max(1e-6, math.sqrt(sum((r[j] - means[j]) ** 2 for r in x_tr) / n_tr))
+        for j in range(n_feat)
+    ]
+    z_tr = [[(r[j] - means[j]) / stds[j] for j in range(n_feat)] for r in x_tr]
+
+    # Fit L2 logistic regression (non-negative monotonic constraint on causal domain signals)
+    b0 = 0.0
+    w = [0.15, 0.05, 0.15, 0.08, 0.05, 0.04, 0.05]
+    lr = 0.08
+    l2 = 0.04
+    for _ in range(450):
+        gb = 0.0
+        gw = [0.0] * n_feat
+        for z, y in zip(z_tr, y_tr):
+            pred = _sigmoid(b0 + sum(w[j] * z[j] for j in range(n_feat)))
+            err = pred - y
+            gb += err
+            for j in range(n_feat):
+                gw[j] += err * z[j]
+        b0 -= lr * (gb / n_tr)
+        for j in range(n_feat):
+            w[j] = max(0.01, w[j] - lr * (gw[j] / n_tr + l2 * w[j]))
+
+    # Convert standardized weights back to raw feature-unit scale
+    raw_w = [w[j] / stds[j] for j in range(n_feat)]
+    raw_b0 = b0 - sum(raw_w[j] * means[j] for j in range(n_feat))
+
+    # Strict out-of-sample holdout evaluation
+    preds = [_sigmoid(raw_b0 + sum(raw_w[j] * r[j] for j in range(n_feat))) for r in x_te]
+    acc = sum(1 for p, y in zip(preds, y_te) if (p >= 0.5) == (y >= 0.5)) / len(y_te)
+    brier = sum((p - y) ** 2 for p, y in zip(preds, y_te)) / len(y_te)
+    base_rate = sum(y_tr) / len(y_tr)
+    base_brier = sum((base_rate - y) ** 2 for y in y_te) / len(y_te)
+    auc = _roc_auc(y_te, preds)
+
+    return {
+        "method": "Chronological L2-Regularized Logistic Regression (Strict Causal Split)",
+        "trainGames": len(x_tr),
+        "holdoutGames": len(x_te),
+        "holdoutAccuracyPct": round(100.0 * acc, 1),
+        "holdoutAuc": round(auc, 3),
+        "holdoutBrier": round(brier, 4),
+        "baselineBrier": round(base_brier, 4),
+        "weights": {
+            "intercept": round(raw_b0, 4),
+            "teamPrior": round(raw_w[0], 4),
+            "sidePrior": round(raw_w[1], 4),
+            "earlyMacro": round(raw_w[2], 4),
+            "champStrength": round(raw_w[3], 4),
+            "mastery": round(raw_w[4], 4),
+            "synergy": round(raw_w[5], 4),
+            "counter": round(raw_w[6], 4),
+        },
+    }
+
+
 def recency_weight(scheduled_start: str) -> float:
     """Upweight 2026 season matches over 2025 matches for roster & meta relevance."""
     if scheduled_start.startswith("2026-07") or scheduled_start.startswith("2026-08") or scheduled_start.startswith("2026-09") or scheduled_start.startswith("2026-10"):
@@ -594,6 +854,8 @@ def build_aggregate_bundle(games: list[ParsedGame]) -> dict[str, Any]:
                 }
             )
 
+    draft_model = calibrate_draft_win_model(games)
+
     meta_summary = {
         "project": "C9 ChronoDraft",
         "dataSource": "GRID Official Pro LoL Event Feeds (2025-2026 Seasons, Aggregated)",
@@ -610,6 +872,7 @@ def build_aggregate_bundle(games: list[ParsedGame]) -> dict[str, Any]:
             "g3Plus": game_num_totals[3],
         },
         "cloud9TeamId": c9["id"] if c9 else None,
+        "draftModel": draft_model,
     }
 
     return {
